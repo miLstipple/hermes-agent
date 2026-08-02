@@ -6,12 +6,21 @@ from unittest.mock import ANY, call, patch
 
 from model_tools import (
     handle_function_call,
+    get_tool_definitions,
     get_all_tool_names,
     get_toolset_for_tool,
     _AGENT_LOOP_TOOLS,
     _LEGACY_TOOLSET_MAP,
     TOOL_TO_TOOLSET_MAP,
 )
+
+
+def test_explicit_empty_toolsets_override_kanban_environment(monkeypatch):
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "task-1")
+
+    tools = get_tool_definitions(enabled_toolsets=[], quiet_mode=True)
+
+    assert tools == []
 
 
 # =========================================================================

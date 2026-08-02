@@ -1237,7 +1237,7 @@ def _compute_host_turn_frame(rid: str, sid: str, session: dict, text: Any) -> di
         history = list(session.get("history", []))
         history_version = int(session.get("history_version", 0))
         attached_images = list(session.get("attached_images", []))
-    return {
+    frame = {
         "type": "turn.start",
         "sid": sid,
         "request_id": rid,
@@ -1254,6 +1254,9 @@ def _compute_host_turn_frame(rid: str, sid: str, session: dict, text: Any) -> di
         "source": _session_source(session),
         "attached_images": attached_images,
     }
+    if "enabled_toolsets" in session:
+        frame["enabled_toolsets"] = session["enabled_toolsets"]
+    return frame
 
 
 def _metadata_mirror(session: dict | None) -> dict:
@@ -12678,11 +12681,16 @@ def _(rid, params: dict) -> dict:
             try:
                 from tools.mcp_tool import refresh_agent_mcp_tools
 
-                # Explicit reload: re-resolve enabled toolsets so a server the
-                # user just enabled in config this session is picked up.
+                # Preserve an explicit session-scoped selection.  Only sessions
+                # created without an override re-resolve configured defaults.
+                enabled_override = (
+                    session["enabled_toolsets"]
+                    if "enabled_toolsets" in session
+                    else _load_enabled_toolsets()
+                )
                 refresh_agent_mcp_tools(
                     agent,
-                    enabled_override=_load_enabled_toolsets(),
+                    enabled_override=enabled_override,
                     quiet_mode=True,
                 )
             except Exception as _exc:

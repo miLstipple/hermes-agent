@@ -420,6 +420,8 @@ class ComputeHost:
         session = server._sessions.get(sid)
         if session is not None:
             session["transport"] = self._transport
+            if "enabled_toolsets" in frame:
+                session["enabled_toolsets"] = frame["enabled_toolsets"]
             if frame.get("cols") is not None:
                 session["cols"] = int(frame.get("cols") or 80)
             if frame.get("cwd"):
@@ -441,15 +443,20 @@ class ComputeHost:
 
                 home_token = set_hermes_home_override(profile_home)
                 session_db = SessionDB(db_path=Path(profile_home) / "state.db")
+            make_agent_kwargs = {
+                "session_id": key,
+                "model_override": frame.get("model_override"),
+                "reasoning_config_override": frame.get("reasoning_config_override"),
+                "service_tier_override": frame.get("service_tier_override"),
+                "platform_override": frame.get("source"),
+                "session_db": session_db,
+            }
+            if "enabled_toolsets" in frame:
+                make_agent_kwargs["enabled_toolsets_override"] = frame["enabled_toolsets"]
             agent = server._make_agent(
                 sid,
                 key,
-                session_id=key,
-                model_override=frame.get("model_override"),
-                reasoning_config_override=frame.get("reasoning_config_override"),
-                service_tier_override=frame.get("service_tier_override"),
-                platform_override=frame.get("source"),
-                session_db=session_db,
+                **make_agent_kwargs,
             )
         finally:
             if home_token is not None:
@@ -505,6 +512,8 @@ class ComputeHost:
             }
         session = server._sessions[sid]
         session["transport"] = self._transport
+        if "enabled_toolsets" in frame:
+            session["enabled_toolsets"] = frame["enabled_toolsets"]
         session["profile_home"] = profile_home or session.get("profile_home")
         if isinstance(frame.get("attached_images"), list):
             session["attached_images"] = list(frame.get("attached_images") or [])

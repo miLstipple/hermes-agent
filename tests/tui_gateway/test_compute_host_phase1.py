@@ -77,6 +77,70 @@ def test_compute_host_frame_protocol_round_trip():
         host.close()
 
 
+def test_compute_host_turn_frame_preserves_explicit_zero_tool_authority():
+    from tui_gateway import server
+
+    session = {
+        "session_key": "key",
+        "history": [],
+        "history_lock": threading.Lock(),
+        "history_version": 0,
+        "attached_images": [],
+        "enabled_toolsets": [],
+    }
+
+    frame = server._compute_host_turn_frame("rid", "sid", session, "hello")
+
+    assert frame["enabled_toolsets"] == []
+
+
+def test_compute_host_agent_build_forwards_explicit_zero_tool_authority(monkeypatch):
+    from tui_gateway import server
+
+    captured: dict[str, object] = {}
+    agent = object()
+    out = io.StringIO()
+    host = ComputeHost(stdout=out, max_workers=1, heartbeat_secs=0)
+    monkeypatch.setattr(
+        server,
+        "_make_agent",
+        lambda *_args, **kwargs: captured.update(kwargs) or agent,
+    )
+    monkeypatch.setattr(
+        server,
+        "_init_session",
+        lambda sid, key, built_agent, history, **_kwargs: server._sessions.__setitem__(
+            sid,
+            {
+                "agent": built_agent,
+                "session_key": key,
+                "history": history,
+                "history_lock": threading.Lock(),
+                "history_version": 0,
+                "running": False,
+            },
+        ),
+    )
+    server._sessions.pop("zero-sid", None)
+    try:
+        session = host._ensure_server_session(
+            server,
+            {
+                "type": "turn.start",
+                "sid": "zero-sid",
+                "session_key": "zero-key",
+                "history": [],
+                "enabled_toolsets": [],
+            },
+        )
+    finally:
+        server._sessions.pop("zero-sid", None)
+        host.close()
+
+    assert captured["enabled_toolsets_override"] == []
+    assert session["enabled_toolsets"] == []
+
+
 def test_compute_host_interrupt_control_is_not_queued_behind_turn():
     out = io.StringIO()
     host = ComputeHost(stdout=out, max_workers=1, heartbeat_secs=0)

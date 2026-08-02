@@ -2345,6 +2345,38 @@ def test_reset_session_agent_preserves_explicit_zero_tool_authority(monkeypatch)
     assert session["agent"] is new_agent
 
 
+def test_reload_mcp_preserves_explicit_zero_tool_authority(monkeypatch):
+    from tools import mcp_tool
+
+    captured = {}
+    agent = types.SimpleNamespace(enabled_toolsets=[], disabled_toolsets=[])
+    session = _session(agent=agent, enabled_toolsets=[])
+    server._sessions["zero-sid"] = session
+    monkeypatch.setattr(mcp_tool, "shutdown_mcp_servers", lambda: None)
+    monkeypatch.setattr(mcp_tool, "discover_mcp_tools", lambda: None)
+    monkeypatch.setattr(
+        mcp_tool,
+        "refresh_agent_mcp_tools",
+        lambda _agent, **kwargs: captured.update(kwargs) or set(),
+    )
+    monkeypatch.setattr(server, "_load_enabled_toolsets", lambda: ["terminal"])
+    monkeypatch.setattr(server, "_session_info", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(server, "_emit", lambda *_args, **_kwargs: None)
+    try:
+        response = server.handle_request(
+            {
+                "id": "reload-zero",
+                "method": "reload.mcp",
+                "params": {"session_id": "zero-sid", "confirm": True},
+            }
+        )
+    finally:
+        server._sessions.pop("zero-sid", None)
+
+    assert response["result"]["status"] == "reloaded"
+    assert captured["enabled_override"] == []
+
+
 def test_background_agent_kwargs_preserves_empty_fallback_chain(monkeypatch):
     agent = types.SimpleNamespace(
         model="gpt-5.5",
