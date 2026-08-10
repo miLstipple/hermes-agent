@@ -3526,6 +3526,28 @@ _github_model_catalog_cache_time: float = 0.0
 _GITHUB_MODEL_CATALOG_CACHE_TTL = 300  # 5 minutes
 
 
+def fetch_authenticated_github_model_catalog_entries(
+    api_key: str,
+    timeout: float = 5.0,
+) -> Optional[list[dict[str, Any]]]:
+    """Fetch raw authenticated entries for executable runtime authority."""
+    credential = api_key.strip() if isinstance(api_key, str) else ""
+    if not credential:
+        return None
+
+    headers = {
+        **copilot_default_headers(),
+        "Authorization": f"Bearer {credential}",
+    }
+    request = urllib.request.Request(COPILOT_MODELS_URL, headers=headers)
+    try:
+        with _urlopen_model_catalog_request(request, timeout=timeout) as response:
+            entries = _payload_items(json.loads(response.read().decode()))
+    except Exception:
+        return None
+    return entries or None
+
+
 def fetch_github_model_catalog(
     api_key: Optional[str] = None, timeout: float = 5.0
 ) -> Optional[list[dict[str, Any]]]:

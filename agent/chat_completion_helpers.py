@@ -513,24 +513,36 @@ def _requested_reasoning_effort(agent) -> str | None:
 
 def _emitted_reasoning_effort(api_kwargs: dict) -> str | None:
     """Read only the exact canonical effort present in final wire kwargs."""
-    direct = _canonical_reasoning_effort(api_kwargs.get("reasoning_effort"))
-    if direct is not None:
-        return direct
+    emitted_values = []
+    if "reasoning_effort" in api_kwargs:
+        emitted_values.append(api_kwargs.get("reasoning_effort"))
 
     reasoning = api_kwargs.get("reasoning")
-    if isinstance(reasoning, dict):
-        direct = _canonical_reasoning_effort(reasoning.get("effort"))
-        if direct is not None:
-            return direct
+    if isinstance(reasoning, dict) and "effort" in reasoning:
+        emitted_values.append(reasoning.get("effort"))
 
     extra_body = api_kwargs.get("extra_body")
     if isinstance(extra_body, dict):
         reasoning = extra_body.get("reasoning")
-        if isinstance(reasoning, dict):
-            direct = _canonical_reasoning_effort(reasoning.get("effort"))
-            if direct is not None:
-                return direct
-    return None
+        if isinstance(reasoning, dict) and "effort" in reasoning:
+            emitted_values.append(reasoning.get("effort"))
+
+    if not emitted_values:
+        return None
+
+    from hermes_constants import VALID_REASONING_EFFORTS
+
+    # Dispatch provenance is byte-for-byte identity, not input parsing.  A
+    # mixed-case/whitespace value may be equivalent user intent, but it is not
+    # the canonical value the receipt would otherwise claim was emitted.
+    if any(
+        not isinstance(value, str) or value not in VALID_REASONING_EFFORTS
+        for value in emitted_values
+    ):
+        return None
+
+    unique_values = set(emitted_values)
+    return emitted_values[0] if len(unique_values) == 1 else None
 
 
 def _record_reasoning_dispatch_receipt(agent, api_kwargs: dict) -> None:
@@ -538,12 +550,24 @@ def _record_reasoning_dispatch_receipt(agent, api_kwargs: dict) -> None:
     requested = _requested_reasoning_effort(agent)
     effective = _emitted_reasoning_effort(api_kwargs)
     if requested is None and effective is None:
+        agent.reasoning_effort_receipt = None
         return
     agent.reasoning_effort_receipt = {
         "requested": requested,
         "effective": effective,
         "source": "provider_dispatch" if effective is not None else "provider_dispatch_omitted",
     }
+
+
+class _CodexFinalRequestCaptureClient:
+    """Delegate an SDK client while carrying request-receipt capture state."""
+
+    def __init__(self, client, callback):
+        self._client = client
+        self._hermes_on_final_request = callback
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
 
 
 def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
@@ -562,17 +586,30 @@ def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
     interrupt, abort, cancellation, and close semantics stay in the callers —
     this helper only issues the request.
     """
-    def _admitted(result):
-        _record_reasoning_dispatch_receipt(agent, api_kwargs)
+    def _admitted(result, dispatched_kwargs: dict | None = None):
+        _record_reasoning_dispatch_receipt(
+            agent,
+            api_kwargs if dispatched_kwargs is None else dispatched_kwargs,
+        )
         return result
 
     if agent.api_mode == "codex_responses":
         request_client = make_client("codex_stream_request")
-        return _admitted(agent._run_codex_stream(
+        final_api_kwargs: dict = {}
+
+        def _capture_final_request(final_request: dict) -> None:
+            final_api_kwargs.clear()
+            final_api_kwargs.update(final_request)
+
+        result = agent._run_codex_stream(
             api_kwargs,
-            client=request_client,
+            client=_CodexFinalRequestCaptureClient(
+                request_client,
+                _capture_final_request,
+            ),
             on_first_delta=getattr(agent, "_codex_on_first_delta", None),
-        ))
+        )
+        return _admitted(result, final_api_kwargs)
     if agent.api_mode == "anthropic_messages":
         # #67142: use a request-local Anthropic client so the stale/interrupt
         # watchdog aborts sockets from the stranger thread while the worker

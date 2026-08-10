@@ -456,6 +456,20 @@ class TestRuntimeProviderResolution:
 
     def test_runtime_copilot_uses_gh_cli_token(self, monkeypatch):
         monkeypatch.setattr("hermes_cli.copilot_auth._try_gh_cli_token", lambda: "gho_cli_secret")
+        monkeypatch.setattr(
+            "hermes_cli.runtime_provider._get_model_config",
+            lambda: {"provider": "copilot", "default": "claude-sonnet-4.6"},
+        )
+        monkeypatch.setattr(
+            "hermes_cli.models.fetch_authenticated_github_model_catalog_entries",
+            lambda **_kwargs: [
+                {
+                    "id": "claude-sonnet-4.6",
+                    "supported_endpoints": ["/chat/completions"],
+                    "capabilities": {"type": "chat"},
+                }
+            ],
+        )
         from hermes_cli.runtime_provider import resolve_runtime_provider
         result = resolve_runtime_provider(requested="copilot")
         assert result["provider"] == "copilot"
@@ -470,7 +484,7 @@ class TestRuntimeProviderResolution:
             lambda: {"provider": "copilot", "default": "gpt-5.4"},
         )
         monkeypatch.setattr(
-            "hermes_cli.models.fetch_github_model_catalog",
+            "hermes_cli.models.fetch_authenticated_github_model_catalog_entries",
             lambda api_key=None, timeout=5.0: [
                 {
                     "id": "gpt-5.4",

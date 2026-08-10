@@ -359,27 +359,96 @@ def _copilot_runtime_api_mode(
     *,
     target_model: Optional[str] = None,
 ) -> str:
-    configured_provider = str(model_cfg.get("provider") or "").strip().lower()
-    configured_mode = _parse_api_mode(model_cfg.get("api_mode"))
-    if configured_mode and _provider_supports_explicit_api_mode("copilot", configured_provider):
-        return configured_mode
-
     # Use the model being resolved for this runtime, not the persisted global
     # default. MoA slots, fallback models, and mid-session model switches all
     # resolve credentials for a target model that can differ from config.yaml's
     # model.default. If we derive Copilot api_mode from the stale default, a
     # Claude/Gemini MoA slot can inherit codex_responses from a GPT-5 default and
     # fail with "model ... does not support Responses API".
-    model_name = str(target_model or model_cfg.get("default") or "").strip()
+    candidate = target_model if target_model is not None else model_cfg.get("default")
+    model_name = candidate if isinstance(candidate, str) else ""
     if not model_name:
-        return "chat_completions"
+        raise RuntimeError("Cannot resolve Copilot runtime mode without an exact model")
+
+    credential = api_key.strip() if isinstance(api_key, str) else ""
+    if not credential:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode without an authenticated Copilot credential"
+        )
 
     try:
-        from hermes_cli.models import copilot_model_api_mode
+        from hermes_cli.models import fetch_authenticated_github_model_catalog_entries
 
-        return copilot_model_api_mode(model_name, api_key=api_key)
-    except Exception:
-        return "chat_completions"
+        catalog = fetch_authenticated_github_model_catalog_entries(api_key=credential)
+    except Exception as exc:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode from the authenticated Copilot catalog"
+        ) from exc
+
+    if not isinstance(catalog, list) or not catalog:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode from the authenticated Copilot catalog"
+        )
+
+    exact_entries = [
+        item
+        for item in catalog
+        if isinstance(item, dict) and item.get("id") == model_name
+    ]
+    if not exact_entries:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode: the authenticated Copilot catalog "
+            f"has no executable exact entry for model '{model_name}'"
+        )
+    if len(exact_entries) != 1:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode: the authenticated Copilot catalog "
+            f"has duplicate exact entries for model '{model_name}'"
+        )
+
+    entry = exact_entries[0]
+    capabilities = entry.get("capabilities")
+    is_non_executable = entry.get("model_picker_enabled") is False
+    if capabilities is not None:
+        is_non_executable = is_non_executable or not isinstance(capabilities, dict)
+        if isinstance(capabilities, dict):
+            model_type = capabilities.get("type")
+            is_non_executable = is_non_executable or (
+                isinstance(model_type, str) and model_type.strip().lower() != "chat"
+            )
+    if is_non_executable:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode: the authenticated Copilot catalog "
+            f"has no executable exact entry for model '{model_name}'"
+        )
+
+    raw_endpoints = entry.get("supported_endpoints")
+    if not isinstance(raw_endpoints, list) or any(
+        not isinstance(endpoint, str) for endpoint in raw_endpoints
+    ):
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode: the authenticated Copilot catalog "
+            f"has malformed executable endpoints for model '{model_name}'"
+        )
+
+    executable_endpoints = {
+        endpoint
+        for endpoint in raw_endpoints
+        if endpoint in {"/chat/completions", "/responses"}
+    }
+    if not executable_endpoints:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode: the authenticated Copilot catalog "
+            f"has no executable exact entry for model '{model_name}'"
+        )
+    if len(executable_endpoints) != 1:
+        raise RuntimeError(
+            "Cannot resolve Copilot runtime mode: the authenticated Copilot catalog "
+            f"has ambiguous executable endpoints for model '{model_name}'"
+        )
+
+    endpoint = next(iter(executable_endpoints))
+    return "codex_responses" if endpoint == "/responses" else "chat_completions"
 
 
 _VALID_API_MODES = {
