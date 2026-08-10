@@ -1360,7 +1360,7 @@ class TestBuildApiKwargs:
         """The core GitHub Responses path must preserve a supported xhigh."""
         monkeypatch.setattr(
             "hermes_cli.models.github_model_reasoning_efforts",
-            lambda _model: ["none", "low", "medium", "high", "xhigh"],
+            lambda _model, **_kwargs: ["none", "low", "medium", "high", "xhigh"],
         )
         agent.model = "gpt-5.5"
         agent.reasoning_config = {"enabled": True, "effort": "xhigh"}

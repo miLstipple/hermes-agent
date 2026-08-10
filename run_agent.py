@@ -7148,7 +7148,12 @@ class AIAgent:
             try:
                 from hermes_cli.models import github_model_reasoning_efforts
 
-                return bool(github_model_reasoning_efforts(self.model))
+                api_key = str(getattr(self, "api_key", "") or "").strip()
+                return bool(github_model_reasoning_efforts(
+                    self.model,
+                    api_key=api_key or None,
+                    require_catalog=bool(api_key),
+                ))
             except Exception:
                 return False
         if (self.provider or "").strip().lower() == "lmstudio":
@@ -7265,7 +7270,12 @@ class AIAgent:
         except Exception:
             return None
 
-        supported_efforts = github_model_reasoning_efforts(self.model)
+        api_key = str(getattr(self, "api_key", "") or "").strip()
+        supported_efforts = github_model_reasoning_efforts(
+            self.model,
+            api_key=api_key or None,
+            require_catalog=bool(api_key),
+        )
         if not supported_efforts:
             return None
 

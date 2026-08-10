@@ -233,6 +233,31 @@ class TestGithubReasoningEfforts:
             "high",
         ]
 
+    def test_exact_catalog_mode_distinguishes_models_and_rejects_unknown_values(self):
+        catalog = [
+            {
+                "id": "gpt-5.5",
+                "capabilities": {"supports": {"reasoning_effort": ["low", "medium", "high", "xhigh"]}},
+            },
+            {
+                "id": "o3",
+                "capabilities": {"supports": {"reasoning_effort": ["low", "medium", "high"]}},
+            },
+            {
+                "id": "future-model",
+                "capabilities": {"supports": {"reasoning_effort": ["low", "extreme"]}},
+            },
+        ]
+
+        assert github_model_reasoning_efforts("gpt-5.5", catalog=catalog, require_catalog=True) == [
+            "low", "medium", "high", "xhigh",
+        ]
+        assert github_model_reasoning_efforts("o3", catalog=catalog, require_catalog=True) == [
+            "low", "medium", "high",
+        ]
+        assert github_model_reasoning_efforts("future-model", catalog=catalog, require_catalog=True) is None
+        assert github_model_reasoning_efforts("missing", catalog=catalog, require_catalog=True) is None
+
 
 class TestCopilotNormalization:
 

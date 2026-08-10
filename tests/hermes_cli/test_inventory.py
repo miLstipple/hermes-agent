@@ -84,24 +84,86 @@ def _nous_row(model: str = "openai/gpt-5.5") -> dict:
     }
 
 
-def test_reasoning_capability_publishes_the_canonical_hermes_effort_ladder():
-    """Authenticated model inventory must expose the effort values Hermes accepts."""
-    from hermes_constants import VALID_REASONING_EFFORTS
-
+def test_reasoning_capability_publishes_only_exact_provider_model_efforts():
+    """A live provider catalog, not the global parser ladder, owns choices."""
     class ReasoningMeta:
         supports_reasoning = True
 
-    rows = [_nous_row()]
+    rows = [{**_nous_row("gpt-5.5"), "slug": "copilot", "models": ["gpt-5.5", "o3"]}]
     with (
         _list_auth_returning(rows),
+        patch("agent.models_dev.get_model_capabilities", return_value=ReasoningMeta()),
+        patch(
+            "hermes_cli.models.github_model_reasoning_efforts",
+            side_effect=lambda model, **_kwargs: {
+                "gpt-5.5": ["low", "medium", "high", "xhigh"],
+                "o3": ["low", "medium", "high"],
+            }[model],
+        ),
+        patch("hermes_cli.models._resolve_copilot_catalog_api_key", return_value="catalog-token"),
+        patch("hermes_cli.models.model_supports_fast_mode", return_value=False),
+    ):
+        payload = build_models_payload(_empty_ctx(provider="copilot"), capabilities=True)
+
+    capabilities = next(row for row in payload["providers"] if row["slug"] == "copilot")["capabilities"]
+    assert capabilities["gpt-5.5"]["effort_options"] == ["low", "medium", "high", "xhigh"]
+    assert capabilities["o3"]["effort_options"] == ["low", "medium", "high"]
+
+
+def test_reasoning_model_without_proven_effort_control_publishes_no_choices():
+    class ReasoningMeta:
+        supports_reasoning = True
+
+    with (
+        _list_auth_returning([_nous_row()]),
         patch("agent.models_dev.get_model_capabilities", return_value=ReasoningMeta()),
         patch("hermes_cli.models.model_supports_fast_mode", return_value=False),
     ):
         payload = build_models_payload(_empty_ctx(provider="nous"), capabilities=True)
 
-    capability = next(iter(payload["providers"][0]["capabilities"].values()))
-    assert capability["reasoning"] is True
-    assert capability["effort_options"] == list(VALID_REASONING_EFFORTS)
+    capability = next(iter(next(row for row in payload["providers"] if row["slug"] == "nous")["capabilities"].values()))
+    assert capability == {"fast": False, "reasoning": True, "effort_options": []}
+
+
+def test_missing_reasoning_metadata_fails_closed():
+    with (
+        _list_auth_returning([_nous_row()]),
+        patch("agent.models_dev.get_model_capabilities", return_value=None),
+        patch("hermes_cli.models.model_supports_fast_mode", return_value=False),
+    ):
+        payload = build_models_payload(_empty_ctx(provider="nous"), capabilities=True)
+
+    capability = next(iter(next(row for row in payload["providers"] if row["slug"] == "nous")["capabilities"].values()))
+    assert capability == {"fast": False, "reasoning": False, "effort_options": []}
+
+
+def test_reasoning_metadata_exception_fails_closed():
+    with (
+        _list_auth_returning([_nous_row()]),
+        patch("agent.models_dev.get_model_capabilities", side_effect=RuntimeError("catalog unavailable")),
+        patch("hermes_cli.models.model_supports_fast_mode", return_value=False),
+    ):
+        payload = build_models_payload(_empty_ctx(provider="nous"), capabilities=True)
+
+    capability = next(iter(next(row for row in payload["providers"] if row["slug"] == "nous")["capabilities"].values()))
+    assert capability == {"fast": False, "reasoning": False, "effort_options": []}
+
+
+def test_non_reasoning_model_never_publishes_effort_choices():
+    class NonReasoningMeta:
+        supports_reasoning = False
+
+    with (
+        _list_auth_returning([{**_nous_row("plain-model"), "slug": "copilot"}]),
+        patch("agent.models_dev.get_model_capabilities", return_value=NonReasoningMeta()),
+        patch("hermes_cli.models.github_model_reasoning_efforts", return_value=["low", "high"]),
+        patch("hermes_cli.models._resolve_copilot_catalog_api_key", return_value="catalog-token"),
+        patch("hermes_cli.models.model_supports_fast_mode", return_value=False),
+    ):
+        payload = build_models_payload(_empty_ctx(provider="copilot"), capabilities=True)
+
+    capability = next(iter(next(row for row in payload["providers"] if row["slug"] == "copilot")["capabilities"].values()))
+    assert capability == {"fast": False, "reasoning": False, "effort_options": []}
 
 
 

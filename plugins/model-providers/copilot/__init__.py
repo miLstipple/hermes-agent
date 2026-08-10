@@ -32,7 +32,12 @@ class CopilotProfile(ProviderProfile):
             try:
                 from hermes_cli.models import github_model_reasoning_efforts
 
-                supported_efforts = github_model_reasoning_efforts(model)
+                api_key = str(ctx.get("api_key") or "").strip()
+                supported_efforts = github_model_reasoning_efforts(
+                    model,
+                    api_key=api_key or None,
+                    require_catalog=bool(api_key),
+                )
                 if supported_efforts and reasoning_config:
                     effort = reasoning_config.get("effort", "medium")
                     # Honor the requested level when the live Copilot catalog

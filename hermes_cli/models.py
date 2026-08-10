@@ -4294,19 +4294,27 @@ def github_model_reasoning_efforts(
     *,
     catalog: Optional[list[dict[str, Any]]] = None,
     api_key: Optional[str] = None,
-) -> list[str]:
-    """Return supported reasoning-effort levels for a Copilot-visible model."""
-    normalized = normalize_copilot_model_id(model_id, catalog=catalog, api_key=api_key)
+    require_catalog: bool = False,
+) -> Optional[list[str]]:
+    """Return Copilot reasoning-effort levels for one model.
+
+    ``require_catalog`` is the capability-authority path: it returns ``None``
+    unless the authenticated catalog contains the exact model and a wholly
+    valid Hermes effort list.  The legacy default preserves family fallbacks
+    for interactive setup, where a best-effort default is preferable to no
+    prompt at all; callers that publish selectable capability metadata must
+    use the strict mode.
+    """
+    if catalog is None and api_key:
+        catalog = fetch_github_model_catalog(api_key=api_key)
+
+    normalized = normalize_copilot_model_id(model_id, catalog=catalog, api_key=None)
     if not normalized:
-        return []
+        return None if require_catalog else []
 
     catalog_entry = None
     if catalog is not None:
         catalog_entry = next((item for item in catalog if item.get("id") == normalized), None)
-    elif api_key:
-        fetched_catalog = fetch_github_model_catalog(api_key=api_key)
-        if fetched_catalog:
-            catalog_entry = next((item for item in fetched_catalog if item.get("id") == normalized), None)
 
     if catalog_entry is not None:
         capabilities = catalog_entry.get("capabilities")
@@ -4315,11 +4323,25 @@ def github_model_reasoning_efforts(
             if isinstance(supports, dict):
                 efforts = supports.get("reasoning_effort")
                 if isinstance(efforts, list):
+                    if require_catalog and not all(
+                        isinstance(effort, str) and effort == effort.strip().lower()
+                        for effort in efforts
+                    ):
+                        return None
                     normalized_efforts = [
                         str(effort).strip().lower()
                         for effort in efforts
                         if str(effort).strip()
                     ]
+                    if require_catalog:
+                        from hermes_constants import VALID_REASONING_EFFORTS
+
+                        if (
+                            len(normalized_efforts) != len(efforts)
+                            or len(set(normalized_efforts)) != len(normalized_efforts)
+                            or any(effort not in VALID_REASONING_EFFORTS for effort in normalized_efforts)
+                        ):
+                            return None
                     return list(dict.fromkeys(normalized_efforts))
             return []
         legacy_capabilities = {
@@ -4330,7 +4352,26 @@ def github_model_reasoning_efforts(
         if "reasoning" not in legacy_capabilities:
             return []
 
+    if require_catalog:
+        return None
     return _github_reasoning_efforts_for_model_id(str(model_id or normalized))
+
+
+def provider_model_reasoning_efforts(provider: str, model: str) -> Optional[list[str]]:
+    """Resolve auditable selectable efforts for an exact execution path.
+
+    Today only Copilot has both a per-model upstream catalog and a runtime
+    mapper that consumes that same catalog.  Every other provider returns
+    ``None`` rather than inheriting Hermes' global parser ladder.
+    """
+    if normalize_provider(provider) != "copilot":
+        return None
+    api_key = _resolve_copilot_catalog_api_key()
+    return github_model_reasoning_efforts(
+        model,
+        api_key=api_key or None,
+        require_catalog=True,
+    )
 
 
 def probe_api_models(

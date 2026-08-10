@@ -402,16 +402,14 @@ def format_aux_picker_entries(
 
 
 def _apply_capabilities(rows: list[dict]) -> None:
-    """Attach a ``{model: {fast, reasoning}}`` map to each provider row.
+    """Attach fail-closed exact-model capabilities to each provider row.
 
     `fast` mirrors ``model_supports_fast_mode`` (the same gate the runtime
-    enforces). `reasoning` comes from the models.dev catalog when known and
-    defaults to True otherwise — the effort dial is broadly accepted and a
-    no-op on models that ignore it, whereas hiding it from a capable-but-
-    uncatalogued model is the worse failure.
+    enforces). `reasoning` comes from models.dev only when known. Selectable
+    effort values require a second, execution-path-specific authority; a
+    reasoning boolean alone never expands into Hermes' global parser ladder.
     """
-    from hermes_cli.models import model_supports_fast_mode
-    from hermes_constants import VALID_REASONING_EFFORTS
+    from hermes_cli.models import model_supports_fast_mode, provider_model_reasoning_efforts
 
     try:
         from agent.models_dev import get_model_capabilities
@@ -420,22 +418,29 @@ def _apply_capabilities(rows: list[dict]) -> None:
 
     for row in rows:
         slug = row.get("slug") or ""
-        caps: dict[str, dict[str, bool]] = {}
+        caps: dict[str, dict] = {}
 
         for model in row.get("models") or []:
-            reasoning = True
+            reasoning = False
             if get_model_capabilities is not None and slug:
                 try:
                     meta = get_model_capabilities(slug, model)
                     if meta is not None:
                         reasoning = bool(meta.supports_reasoning)
                 except Exception:
-                    reasoning = True
+                    reasoning = False
+
+            effort_options: list[str] = []
+            if reasoning:
+                try:
+                    effort_options = provider_model_reasoning_efforts(slug, model) or []
+                except Exception:
+                    effort_options = []
 
             caps[model] = {
                 "fast": bool(model_supports_fast_mode(model)),
                 "reasoning": reasoning,
-                "effort_options": list(VALID_REASONING_EFFORTS) if reasoning else [],
+                "effort_options": effort_options,
             }
 
         row["capabilities"] = caps

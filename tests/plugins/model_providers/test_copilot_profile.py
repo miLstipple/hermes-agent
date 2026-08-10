@@ -37,11 +37,29 @@ def _patch_efforts(monkeypatch, efforts):
     """Stub the catalog lookup the profile calls for supported efforts."""
     import hermes_cli.models as models_mod
     monkeypatch.setattr(
-        models_mod, "github_model_reasoning_efforts", lambda model: list(efforts)
+        models_mod, "github_model_reasoning_efforts", lambda model, **_kwargs: list(efforts)
     )
 
 
 class TestCopilotReasoningEffortClamp:
+    def test_live_catalog_supported_xhigh_reaches_the_wire(self, copilot_profile, monkeypatch):
+        monkeypatch.setattr(
+            "hermes_cli.models.fetch_github_model_catalog",
+            lambda **_kwargs: [{
+                "id": "gpt-5.5",
+                "capabilities": {"supports": {"reasoning_effort": ["low", "medium", "high", "xhigh"]}},
+            }],
+        )
+
+        extra_body, _ = copilot_profile.build_api_kwargs_extras(
+            model="gpt-5.5",
+            reasoning_config={"effort": "xhigh"},
+            supports_reasoning=True,
+            api_key="catalog-token",
+        )
+
+        assert extra_body["reasoning"] == {"effort": "xhigh"}
+
     def test_supported_effort_forwarded_verbatim(self, copilot_profile, monkeypatch):
         """xhigh is forwarded unchanged when the catalog lists it."""
         _patch_efforts(monkeypatch, ["minimal", "low", "medium", "high", "xhigh"])
