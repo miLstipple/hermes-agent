@@ -2954,7 +2954,7 @@ class APIServerAdapter(BasePlatformAdapter):
             agent_kwargs["service_tier"] = request_service_tier
 
         agent = AIAgent(**agent_kwargs)
-        agent._hermes_api_runtime = {
+        api_runtime = {
             "provider": runtime_kwargs.get("provider") or getattr(agent, "provider", "") or "",
             "model": getattr(agent, "model", None) or model,
             "route_source": (
@@ -2969,7 +2969,8 @@ class APIServerAdapter(BasePlatformAdapter):
         }
         reasoning_receipt = _reasoning_runtime_receipt(model_options, reasoning_config)
         if reasoning_receipt is not None:
-            agent._hermes_api_runtime["reasoning"] = reasoning_receipt
+            api_runtime["reasoning"] = reasoning_receipt
+        setattr(agent, "_hermes_api_runtime", api_runtime)
         return agent
 
     # ------------------------------------------------------------------
