@@ -219,6 +219,47 @@ class TestFetchApiModels:
         assert probe["resolved_base_url"] == "https://api.githubcopilot.com"
         assert probe["used_fallback"] is False
 
+    def test_authenticated_copilot_catalog_failure_does_not_fall_back_to_public(self):
+        import urllib.error
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return (
+                    b'{"data":[{"id":"public-only","model_picker_enabled":true,'
+                    b'"supported_endpoints":["/chat/completions"],'
+                    b'"capabilities":{"type":"chat"}}]}'
+                )
+
+        calls = []
+
+        def _fake_urlopen(req, timeout=5.0):
+            calls.append(req)
+            if req.get_header("Authorization"):
+                raise urllib.error.HTTPError(
+                    req.full_url, 401, "Unauthorized", hdrs=None, fp=None
+                )
+            return _Resp()
+
+        with (
+            patch("hermes_cli.models._github_model_catalog_cache", None),
+            patch("hermes_cli.models._github_model_catalog_cache_key", None),
+            patch("hermes_cli.models._github_model_catalog_cache_time", 0.0),
+            patch(
+                "hermes_cli.models._urlopen_model_catalog_request",
+                side_effect=_fake_urlopen,
+            ),
+        ):
+            assert fetch_github_model_catalog(api_key="account-token") is None
+
+        assert len(calls) == 1
+        assert calls[0].get_header("Authorization") == "Bearer account-token"
+
 
 class TestGithubReasoningEfforts:
     def test_gpt5_supports_minimal_to_high(self):
@@ -258,6 +299,47 @@ class TestGithubReasoningEfforts:
         assert github_model_reasoning_efforts("future-model", catalog=catalog, require_catalog=True) is None
         assert github_model_reasoning_efforts("missing", catalog=catalog, require_catalog=True) is None
 
+    def test_exact_catalog_mode_keeps_valid_live_ladder_beside_none_sentinel(self):
+        catalog = [
+            {
+                "id": "gpt-5.5",
+                "capabilities": {
+                    "supports": {
+                        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh"]
+                    }
+                },
+            },
+            {
+                "id": "gpt-5.6-sol",
+                "capabilities": {
+                    "supports": {
+                        "reasoning_effort": ["none", "low", "medium", "high", "xhigh"]
+                    }
+                },
+            },
+        ]
+
+        assert github_model_reasoning_efforts(
+            "gpt-5.5", catalog=catalog, require_catalog=True
+        ) == ["minimal", "low", "medium", "high", "xhigh"]
+        assert github_model_reasoning_efforts(
+            "gpt-5.6-sol", catalog=catalog, require_catalog=True
+        ) == ["low", "medium", "high", "xhigh"]
+
+    def test_exact_catalog_mode_rejects_unknown_non_sentinel_in_mixed_ladder(self):
+        catalog = [{
+            "id": "future-model",
+            "capabilities": {
+                "supports": {
+                    "reasoning_effort": ["none", "low", "medium", "future-tier"]
+                }
+            },
+        }]
+
+        assert github_model_reasoning_efforts(
+            "future-model", catalog=catalog, require_catalog=True
+        ) is None
+
 
 class TestCopilotNormalization:
 
@@ -268,6 +350,36 @@ class TestCopilotNormalization:
         assert copilot_model_api_mode("gpt-5.3-codex") == "codex_responses"
         assert copilot_model_api_mode("gpt-5.2-codex") == "codex_responses"
         assert copilot_model_api_mode("gpt-5.2") == "codex_responses"
+
+    def test_copilot_runtime_mode_follows_response_only_catalog_entry(self):
+        catalog = [{
+            "id": "grok-4.5",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/responses"],
+            "capabilities": {"type": "chat"},
+        }]
+
+        assert copilot_model_api_mode("grok-4.5", catalog=catalog) == "codex_responses"
+
+    def test_copilot_runtime_mode_follows_chat_only_catalog_entry(self):
+        catalog = [{
+            "id": "gpt-5.5-chat-only",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/chat/completions"],
+            "capabilities": {"type": "chat"},
+        }]
+
+        assert copilot_model_api_mode("gpt-5.5-chat-only", catalog=catalog) == "chat_completions"
+
+    def test_copilot_catalog_excludes_endpoint_the_runtime_cannot_execute(self):
+        from hermes_cli.models import _copilot_catalog_item_is_text_model
+
+        assert _copilot_catalog_item_is_text_model({
+            "id": "claude-messages-only",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/v1/messages"],
+            "capabilities": {"type": "chat"},
+        }) is False
 
 
 

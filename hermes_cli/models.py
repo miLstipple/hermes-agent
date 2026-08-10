@@ -3498,16 +3498,15 @@ def _copilot_catalog_item_is_text_model(item: dict[str, Any]) -> bool:
             return False
 
     supported_endpoints = item.get("supported_endpoints")
-    if isinstance(supported_endpoints, list):
-        normalized_endpoints = {
-            str(endpoint).strip()
-            for endpoint in supported_endpoints
-            if str(endpoint).strip()
-        }
-        if normalized_endpoints and not normalized_endpoints.intersection(
-            {"/chat/completions", "/responses", "/v1/messages"}
-        ):
-            return False
+    if not isinstance(supported_endpoints, list):
+        return False
+    normalized_endpoints = {
+        str(endpoint).strip()
+        for endpoint in supported_endpoints
+        if str(endpoint).strip()
+    }
+    if not normalized_endpoints.intersection({"/chat/completions", "/responses"}):
+        return False
 
     return True
 
@@ -3549,7 +3548,8 @@ def fetch_github_model_catalog(
             **copilot_default_headers(),
             "Authorization": f"Bearer {api_key}",
         })
-    attempts.append(copilot_default_headers())
+    else:
+        attempts.append(copilot_default_headers())
 
     for headers in attempts:
         req = urllib.request.Request(COPILOT_MODELS_URL, headers=headers)
@@ -4122,15 +4122,41 @@ def copilot_model_api_mode(
     if not normalized:
         return "chat_completions"
 
-    # Primary: model ID pattern (matches opencode's shouldUseCopilotResponsesApi)
+    if catalog is not None:
+        entry = next(
+            (
+                item
+                for item in catalog
+                if str(item.get("id") or "").strip() == normalized
+            ),
+            None,
+        )
+        if entry is not None:
+            endpoints = {
+                str(endpoint).strip()
+                for endpoint in entry.get("supported_endpoints", [])
+                if str(endpoint).strip()
+            }
+            prefers_responses = _should_use_copilot_responses_api(normalized)
+            if prefers_responses and "/responses" in endpoints:
+                return "codex_responses"
+            if not prefers_responses and "/chat/completions" in endpoints:
+                return "chat_completions"
+            if "/responses" in endpoints:
+                return "codex_responses"
+            if "/chat/completions" in endpoints:
+                return "chat_completions"
+
+    # Catalog-free fallback retained for explicitly configured models. Catalog
+    # admission itself is endpoint-exact, so no selectable row depends on this
+    # heuristic-only branch.
     if _should_use_copilot_responses_api(normalized):
         return "codex_responses"
 
     # Copilot's Claude models are exposed through its OpenAI-compatible chat
     # endpoint, not through Hermes' native Anthropic adapter. The live catalog may
-    # advertise /v1/messages, but the Copilot token/header scheme is handled by
-    # the OpenAI client path; selecting anthropic_messages would send the wrong
-    # auth/wire shape. Keep non-GPT Copilot slots on chat_completions.
+    # advertise /v1/messages, but those entries are not admitted unless Copilot
+    # also publishes an executable OpenAI-compatible endpoint.
     return "chat_completions"
 
 
@@ -4339,9 +4365,17 @@ def github_model_reasoning_efforts(
                         if (
                             len(normalized_efforts) != len(efforts)
                             or len(set(normalized_efforts)) != len(normalized_efforts)
-                            or any(effort not in VALID_REASONING_EFFORTS for effort in normalized_efforts)
                         ):
                             return None
+                        selectable_efforts = [
+                            effort for effort in normalized_efforts if effort != "none"
+                        ]
+                        if any(
+                            effort not in VALID_REASONING_EFFORTS
+                            for effort in selectable_efforts
+                        ):
+                            return None
+                        return selectable_efforts
                     return list(dict.fromkeys(normalized_efforts))
             return []
         legacy_capabilities = {

@@ -359,6 +359,11 @@ async def test_session_model_lock_endpoint_then_chat_reuses_persisted_lock_and_p
             self.model = kwargs.get("model") or ""
 
         def run_conversation(self, user_message, conversation_history, task_id):
+            self.reasoning_effort_receipt = {
+                "requested": "ultra",
+                "effective": "high",
+                "source": "provider_dispatch",
+            }
             return {"final_response": "locked", "session_id": self.session_id}
 
     _patch_api_server_runtime(monkeypatch)
@@ -405,8 +410,8 @@ async def test_session_model_lock_endpoint_then_chat_reuses_persisted_lock_and_p
     assert captured["reasoning_config"] == {"enabled": True, "effort": "ultra"}
     assert lock_payload["runtime"]["reasoning"] == {
         "requested": "ultra",
-        "effective": "ultra",
-        "source": "hermes_runtime",
+        "effective": None,
+        "source": "requested_unverified",
     }
     assert payload["runtime"]["provider"] == "nous"
     assert payload["runtime"]["model"] == "x-ai/grok-4.5"
@@ -417,8 +422,8 @@ async def test_session_model_lock_endpoint_then_chat_reuses_persisted_lock_and_p
     assert payload["runtime"]["route_source"] == "session_model_lock"
     assert payload["runtime"]["reasoning"] == {
         "requested": "ultra",
-        "effective": "ultra",
-        "source": "hermes_runtime",
+        "effective": "high",
+        "source": "provider_dispatch",
     }
 
 

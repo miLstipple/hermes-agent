@@ -305,14 +305,14 @@ def _reasoning_effort_id(config: Any) -> Optional[str]:
 
 
 def _reasoning_runtime_receipt(model_options: Any, effective_config: Any) -> Optional[Dict[str, Any]]:
+    """Describe accepted intent without claiming that a transport applied it."""
     requested = _reasoning_effort_id(_request_reasoning_config(model_options))
-    effective = _reasoning_effort_id(effective_config)
-    if requested is None and effective is None:
+    if requested is None:
         return None
     return {
         "requested": requested,
-        "effective": effective,
-        "source": "hermes_runtime",
+        "effective": None,
+        "source": "requested_unverified",
     }
 
 
@@ -2534,11 +2534,20 @@ class APIServerAdapter(BasePlatformAdapter):
         if isinstance(reasoning, dict):
             requested_effort = cls._clean_runtime_id(reasoning.get("requested"), max_len=16)
             effective_effort = cls._clean_runtime_id(reasoning.get("effective"), max_len=16)
+            source = cls._clean_runtime_id(reasoning.get("source"), max_len=32)
             if requested_effort or effective_effort:
                 result["reasoning"] = {
                     "requested": requested_effort or None,
                     "effective": effective_effort or None,
-                    "source": "hermes_runtime",
+                    "source": (
+                        source
+                        if source in {
+                            "requested_unverified",
+                            "provider_dispatch",
+                            "provider_dispatch_omitted",
+                        }
+                        else "requested_unverified"
+                    ),
                 }
         return result
 
@@ -6269,6 +6278,9 @@ class APIServerAdapter(BasePlatformAdapter):
                     )
                     if include_runtime:
                         runtime = dict(getattr(agent, "_hermes_api_runtime", {}) or {})
+                        dispatch_receipt = getattr(agent, "reasoning_effort_receipt", None)
+                        if isinstance(dispatch_receipt, dict):
+                            runtime["reasoning"] = dict(dispatch_receipt)
                         raw_provider = getattr(agent, "provider", "")
                         raw_model = getattr(agent, "model", "")
                         actual_provider = (

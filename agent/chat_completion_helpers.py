@@ -494,6 +494,58 @@ def _bedrock_reasoning_stale_floor(model_id: object) -> "float | None":
     return None
 
 
+def _canonical_reasoning_effort(value) -> str | None:
+    """Return a canonical effort ID without inventing a provider value."""
+    normalized = str(value or "").strip().lower()
+    from hermes_constants import VALID_REASONING_EFFORTS
+
+    return normalized if normalized in VALID_REASONING_EFFORTS else None
+
+
+def _requested_reasoning_effort(agent) -> str | None:
+    config = getattr(agent, "reasoning_config", None)
+    if not isinstance(config, dict):
+        return None
+    if config.get("enabled") is False:
+        return "none"
+    return _canonical_reasoning_effort(config.get("effort"))
+
+
+def _emitted_reasoning_effort(api_kwargs: dict) -> str | None:
+    """Read only the exact canonical effort present in final wire kwargs."""
+    direct = _canonical_reasoning_effort(api_kwargs.get("reasoning_effort"))
+    if direct is not None:
+        return direct
+
+    reasoning = api_kwargs.get("reasoning")
+    if isinstance(reasoning, dict):
+        direct = _canonical_reasoning_effort(reasoning.get("effort"))
+        if direct is not None:
+            return direct
+
+    extra_body = api_kwargs.get("extra_body")
+    if isinstance(extra_body, dict):
+        reasoning = extra_body.get("reasoning")
+        if isinstance(reasoning, dict):
+            direct = _canonical_reasoning_effort(reasoning.get("effort"))
+            if direct is not None:
+                return direct
+    return None
+
+
+def _record_reasoning_dispatch_receipt(agent, api_kwargs: dict) -> None:
+    """Record requested vs provider-emitted effort after dispatch admission."""
+    requested = _requested_reasoning_effort(agent)
+    effective = _emitted_reasoning_effort(api_kwargs)
+    if requested is None and effective is None:
+        return
+    agent.reasoning_effort_receipt = {
+        "requested": requested,
+        "effective": effective,
+        "source": "provider_dispatch" if effective is not None else "provider_dispatch_omitted",
+    }
+
+
 def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
     """Run one non-streaming LLM request for the active api_mode and return it.
 
@@ -510,13 +562,17 @@ def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
     interrupt, abort, cancellation, and close semantics stay in the callers —
     this helper only issues the request.
     """
+    def _admitted(result):
+        _record_reasoning_dispatch_receipt(agent, api_kwargs)
+        return result
+
     if agent.api_mode == "codex_responses":
         request_client = make_client("codex_stream_request")
-        return agent._run_codex_stream(
+        return _admitted(agent._run_codex_stream(
             api_kwargs,
             client=request_client,
             on_first_delta=getattr(agent, "_codex_on_first_delta", None),
-        )
+        ))
     if agent.api_mode == "anthropic_messages":
         # #67142: use a request-local Anthropic client so the stale/interrupt
         # watchdog aborts sockets from the stranger thread while the worker
@@ -524,7 +580,7 @@ def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
         request_client = make_client(
             "anthropic_messages_request", kind="anthropic_messages"
         )
-        return agent._anthropic_messages_create(api_kwargs, client=request_client)
+        return _admitted(agent._anthropic_messages_create(api_kwargs, client=request_client))
     if agent.api_mode == "bedrock_converse":
         # Bedrock uses boto3 directly — no OpenAI client needed.
         # normalize_converse_response produces an OpenAI-compatible
@@ -547,14 +603,14 @@ def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
             if is_stale_connection_error(_bedrock_exc):
                 invalidate_runtime_client(region)
             raise
-        return normalize_converse_response(raw_response)
+        return _admitted(normalize_converse_response(raw_response))
     if agent.provider == "moa":
         # MoA is a virtual chat-completions provider backed by the
         # in-process MoAClient facade. Do not rebuild a request-local
         # OpenAI client from the virtual runtime metadata.
-        return agent.client.chat.completions.create(**api_kwargs)
+        return _admitted(agent.client.chat.completions.create(**api_kwargs))
     request_client = make_client("chat_completion_request")
-    return request_client.chat.completions.create(**api_kwargs)
+    return _admitted(request_client.chat.completions.create(**api_kwargs))
 
 
 def should_use_direct_api_call(agent) -> bool:
