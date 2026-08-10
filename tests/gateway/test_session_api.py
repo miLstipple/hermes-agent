@@ -384,10 +384,12 @@ async def test_session_model_lock_endpoint_then_chat_reuses_persisted_lock_and_p
                 json={
                     "provider": "nous",
                     "model": "x-ai/grok-4.5",
+                    "model_options": {"reasoning": {"enabled": True, "effort": "ultra"}},
                     "require_model_lock": True,
                 },
             )
             assert lock_resp.status == 200, await lock_resp.text()
+            lock_payload = await lock_resp.json()
 
             resp = await cli.post(
                 f"/api/sessions/{session_id}/chat",
@@ -400,6 +402,12 @@ async def test_session_model_lock_endpoint_then_chat_reuses_persisted_lock_and_p
     assert captured["model"] == "x-ai/grok-4.5"
     assert captured["api_key"] == "sk-nous"
     assert captured["base_url"] == "https://nous.example/v1"
+    assert captured["reasoning_config"] == {"enabled": True, "effort": "ultra"}
+    assert lock_payload["runtime"]["reasoning"] == {
+        "requested": "ultra",
+        "effective": "ultra",
+        "source": "hermes_runtime",
+    }
     assert payload["runtime"]["provider"] == "nous"
     assert payload["runtime"]["model"] == "x-ai/grok-4.5"
     assert payload["runtime"]["requested"] == {
@@ -407,6 +415,22 @@ async def test_session_model_lock_endpoint_then_chat_reuses_persisted_lock_and_p
         "model": "x-ai/grok-4.5",
     }
     assert payload["runtime"]["route_source"] == "session_model_lock"
+    assert payload["runtime"]["reasoning"] == {
+        "requested": "ultra",
+        "effective": "ultra",
+        "source": "hermes_runtime",
+    }
+
+
+def test_api_reasoning_parser_accepts_the_full_canonical_effort_ladder():
+    from gateway.platforms.api_server import _request_reasoning_config
+    from hermes_constants import VALID_REASONING_EFFORTS
+
+    for effort in VALID_REASONING_EFFORTS:
+        assert _request_reasoning_config({"reasoning": {"enabled": True, "effort": effort}}) == {
+            "enabled": True,
+            "effort": effort,
+        }
 
 
 @pytest.mark.asyncio

@@ -84,6 +84,26 @@ def _nous_row(model: str = "openai/gpt-5.5") -> dict:
     }
 
 
+def test_reasoning_capability_publishes_the_canonical_hermes_effort_ladder():
+    """Authenticated model inventory must expose the effort values Hermes accepts."""
+    from hermes_constants import VALID_REASONING_EFFORTS
+
+    class ReasoningMeta:
+        supports_reasoning = True
+
+    rows = [_nous_row()]
+    with (
+        _list_auth_returning(rows),
+        patch("agent.models_dev.get_model_capabilities", return_value=ReasoningMeta()),
+        patch("hermes_cli.models.model_supports_fast_mode", return_value=False),
+    ):
+        payload = build_models_payload(_empty_ctx(provider="nous"), capabilities=True)
+
+    capability = next(iter(payload["providers"][0]["capabilities"].values()))
+    assert capability["reasoning"] is True
+    assert capability["effort_options"] == list(VALID_REASONING_EFFORTS)
+
+
 
 
 def test_cli_model_picker_forwards_force_refresh_to_probe_flags():

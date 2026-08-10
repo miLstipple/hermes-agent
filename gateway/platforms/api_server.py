@@ -244,7 +244,6 @@ def _coerce_request_bool(value: Any, default: bool = False) -> bool:
 
 
 _REQUEST_OPTION_MISSING = object()
-_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 _RUNTIME_AGENT_OVERRIDE_KEYS = (
     "api_key",
     "base_url",
@@ -283,14 +282,38 @@ def _request_reasoning_config(model_options: Any) -> Optional[Dict[str, Any]]:
         enabled = reasoning.get("enabled")
         effort = reasoning.get("effort", effort)
 
+    from hermes_constants import parse_reasoning_effort
+
     effort_norm = str(effort).strip().lower() if effort is not None else ""
-    if enabled is False or effort_norm == "none":
-        return {"enabled": False}
-    if effort_norm in _REASONING_EFFORTS and effort_norm != "none":
-        return {"enabled": True, "effort": effort_norm}
+    parsed = parse_reasoning_effort("none" if enabled is False else effort_norm)
+    if parsed is not None:
+        return parsed
     if enabled is True:
         return {"enabled": True}
     return None
+
+
+def _reasoning_effort_id(config: Any) -> Optional[str]:
+    if not isinstance(config, dict):
+        return None
+    if config.get("enabled") is False:
+        return "none"
+    from hermes_constants import VALID_REASONING_EFFORTS
+
+    effort = _clean_request_string(config.get("effort"))
+    return effort if effort in VALID_REASONING_EFFORTS else None
+
+
+def _reasoning_runtime_receipt(model_options: Any, effective_config: Any) -> Optional[Dict[str, Any]]:
+    requested = _reasoning_effort_id(_request_reasoning_config(model_options))
+    effective = _reasoning_effort_id(effective_config)
+    if requested is None and effective is None:
+        return None
+    return {
+        "requested": requested,
+        "effective": effective,
+        "source": "hermes_runtime",
+    }
 
 
 def _request_service_tier(model_options: Any) -> Any:
@@ -2507,6 +2530,16 @@ class APIServerAdapter(BasePlatformAdapter):
             }
         if model_lock or payload.get("model_lock"):
             result["model_lock"] = cls._clean_runtime_id(model_lock or payload.get("model_lock"), max_len=32)
+        reasoning = payload.get("reasoning")
+        if isinstance(reasoning, dict):
+            requested_effort = cls._clean_runtime_id(reasoning.get("requested"), max_len=16)
+            effective_effort = cls._clean_runtime_id(reasoning.get("effective"), max_len=16)
+            if requested_effort or effective_effort:
+                result["reasoning"] = {
+                    "requested": requested_effort or None,
+                    "effective": effective_effort or None,
+                    "source": "hermes_runtime",
+                }
         return result
 
     @staticmethod
@@ -2925,6 +2958,9 @@ class APIServerAdapter(BasePlatformAdapter):
                 else "global"
             ),
         }
+        reasoning_receipt = _reasoning_runtime_receipt(model_options, reasoning_config)
+        if reasoning_receipt is not None:
+            agent._hermes_api_runtime["reasoning"] = reasoning_receipt
         return agent
 
     # ------------------------------------------------------------------
@@ -4007,6 +4043,10 @@ class APIServerAdapter(BasePlatformAdapter):
                 "provider": route.get("provider") or requested.get("provider") or "",
                 "model": route.get("model") or requested.get("model") or "",
                 "route_source": runtime_request.get("route_source") or "raw_request",
+                "reasoning": _reasoning_runtime_receipt(
+                    runtime_request.get("model_options"),
+                    runtime_request.get("runtime_options", {}).get("reasoning_config"),
+                ),
             },
             requested_runtime=requested,
             route_source=runtime_request.get("route_source") or "raw_request",
