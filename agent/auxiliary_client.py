@@ -6549,6 +6549,30 @@ def resolve_provider_client(
 
         default_model = _get_aux_model_for_provider(provider)
         final_model = _normalize_resolved_model(model or default_model, provider)
+        copilot_api_mode = None
+        if provider == "copilot":
+            if not final_model:
+                logger.warning(
+                    "resolve_provider_client: Copilot requires an exact model "
+                    "for authenticated catalog resolution"
+                )
+                return None, None
+            try:
+                from hermes_cli.runtime_provider import _copilot_runtime_api_mode
+
+                copilot_api_mode = _copilot_runtime_api_mode(
+                    {"provider": "copilot", "default": final_model},
+                    api_key,
+                    target_model=final_model,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "resolve_provider_client: refusing Copilot model %r without "
+                    "exact authenticated catalog authority: %s",
+                    final_model,
+                    exc,
+                )
+                return None, None
 
         if provider == "gemini":
             from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url
@@ -6593,28 +6617,30 @@ def resolve_provider_client(
         client = _create_openai_client(api_key=api_key, base_url=base_url,
                         **({"default_headers": headers} if headers else {}))
 
-        # Copilot GPT-5+ models (except gpt-5-mini) require the Responses
-        # API — they are not accessible via /chat/completions.  Wrap the
-        # plain client in CodexAuxiliaryClient so call_llm() transparently
-        # routes through responses.stream().
-        if provider == "copilot" and final_model and not raw_codex:
-            try:
-                from hermes_cli.models import _should_use_copilot_responses_api
-                if _should_use_copilot_responses_api(final_model):
-                    logger.debug(
-                        "resolve_provider_client: copilot model %s needs "
-                        "Responses API — wrapping with CodexAuxiliaryClient",
-                        final_model)
-                    client = CodexAuxiliaryClient(client, final_model)
-            except ImportError:
-                pass
+        if provider == "copilot":
+            # The strict catalog-resolution block above rejects empty models;
+            # restate that invariant here after provider-agnostic client setup.
+            assert final_model is not None
+            setattr(client, "_hermes_copilot_api_mode", copilot_api_mode)
+            if copilot_api_mode == "codex_responses" and not raw_codex:
+                logger.debug(
+                    "resolve_provider_client: Copilot catalog routes model %s "
+                    "through Responses API",
+                    final_model,
+                )
+                client = CodexAuxiliaryClient(client, final_model)
+            return (
+                _to_async_client(client, final_model, is_vision=is_vision)
+                if async_mode
+                else (client, final_model)
+            )
 
         # Honor api_mode for any API-key provider (e.g. direct OpenAI with
-        # codex-family models).  The copilot-specific wrapping above handles
-        # copilot; this covers the general case (#6800).  Also rewraps
-        # Anthropic-wire endpoints (Kimi Coding Plan api.kimi.com/coding,
-        # /anthropic-suffixed gateways) so named providers like kimi-coding
-        # land on the right transport without needing per-provider branches.
+        # codex-family models). This covers the general non-Copilot case
+        # (#6800). Also rewraps Anthropic-wire endpoints (Kimi Coding Plan
+        # api.kimi.com/coding, /anthropic-suffixed gateways) so named providers
+        # like kimi-coding land on the right transport without per-provider
+        # branches.
         client = _wrap_if_needed(client, final_model, raw_base_url, api_key)
 
         logger.debug("resolve_provider_client: %s (%s)", provider, final_model)

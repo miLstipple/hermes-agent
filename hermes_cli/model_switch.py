@@ -1333,7 +1333,6 @@ def switch_model(
         ModelSwitchResult with all information the caller needs.
     """
     from hermes_cli.models import (
-        copilot_model_api_mode,
         detect_provider_for_model,
         validate_requested_model,
         opencode_model_api_mode,
@@ -1725,7 +1724,18 @@ def switch_model(
                 api_key = runtime.get("api_key", "") or _ukey
                 base_url = runtime.get("base_url", "") or _user_pdef.base_url
                 api_mode = runtime.get("api_mode", "")
-            except Exception:
+            except Exception as exc:
+                if target_provider in {"copilot", "github-copilot"}:
+                    return ModelSwitchResult(
+                        success=False,
+                        target_provider=target_provider,
+                        provider_label=provider_label,
+                        is_global=is_global,
+                        error_message=(
+                            f"Could not resolve credentials for provider "
+                            f"'{provider_label}': {exc}"
+                        ),
+                    )
                 api_key = _ukey
                 base_url = _user_pdef.base_url
                 api_mode = ""
@@ -1766,8 +1776,18 @@ def switch_model(
             api_key = runtime.get("api_key", "")
             base_url = runtime.get("base_url", "")
             api_mode = runtime.get("api_mode", "")
-        except Exception:
-            pass
+        except Exception as exc:
+            if target_provider in {"copilot", "github-copilot"}:
+                return ModelSwitchResult(
+                    success=False,
+                    target_provider=target_provider,
+                    provider_label=provider_label,
+                    is_global=is_global,
+                    error_message=(
+                        f"Could not resolve credentials for provider "
+                        f"'{provider_label}': {exc}"
+                    ),
+                )
 
     # --- Direct alias override: use exact base_url from the alias if set ---
     if resolved_alias:
@@ -1870,10 +1890,6 @@ def switch_model(
     # Apply auto-correction if validation found a closer match
     if validation.get("corrected_model"):
         new_model = validation["corrected_model"]
-
-    # --- Copilot api_mode override ---
-    if target_provider in {"copilot", "github-copilot"}:
-        api_mode = copilot_model_api_mode(new_model, api_key=api_key)
 
     # --- OpenCode api_mode override ---
     if target_provider in {"opencode-zen", "opencode-go", "opencode"}:

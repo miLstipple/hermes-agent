@@ -5063,6 +5063,14 @@ class TestGpt5ApiModeRouting:
             agent.api_mode = "codex_responses"
         assert agent.api_mode == "chat_completions"
 
+    def test_copilot_requires_pre_resolved_catalog_api_mode(self, agent):
+        """Agent init/fallback cannot derive Copilot authority from a model name."""
+        with pytest.raises(RuntimeError, match="catalog-resolved api_mode"):
+            agent._provider_model_requires_responses_api(
+                "gpt-5.5",
+                provider="copilot",
+            )
+
     def test_is_azure_openai_url_detection(self, agent):
         assert agent._is_azure_openai_url("https://foo.openai.azure.com/openai/v1") is True
         assert agent._is_azure_openai_url("https://api.openai.com/v1") is False

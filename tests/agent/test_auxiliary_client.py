@@ -4231,6 +4231,112 @@ class TestCustomEndpointApiKeyInheritance:
         assert captured.get("api_key") == "no-key-required"
 
 
+class TestCopilotAuxiliaryCatalogAuthority:
+    @staticmethod
+    def _resolve(monkeypatch, entries, *, model="gpt-5.5", raw_codex=False):
+        import agent.auxiliary_client as ac
+        from hermes_cli import auth, models
+
+        monkeypatch.setattr(
+            auth,
+            "resolve_api_key_provider_credentials",
+            lambda _provider: {
+                "api_key": "test-token",
+                "base_url": "https://api.githubcopilot.com",
+            },
+        )
+        monkeypatch.setattr(
+            models,
+            "fetch_authenticated_github_model_catalog_entries",
+            lambda **_kwargs: entries,
+        )
+        raw_client = SimpleNamespace(
+            api_key="test-token",
+            base_url="https://api.githubcopilot.com",
+        )
+        monkeypatch.setattr(ac, "_create_openai_client", lambda **_kwargs: raw_client)
+        return resolve_provider_client("copilot", model=model, raw_codex=raw_codex)
+
+    @pytest.mark.parametrize(
+        ("model", "endpoint", "expect_codex"),
+        [
+            ("gpt-5.5", "/chat/completions", False),
+            ("claude-opus-4.8", "/responses", True),
+        ],
+    )
+    def test_auxiliary_uses_exact_catalog_endpoint_not_model_heuristic(
+        self,
+        monkeypatch,
+        model,
+        endpoint,
+        expect_codex,
+    ):
+        client, resolved_model = self._resolve(
+            monkeypatch,
+            [{"id": model, "supported_endpoints": [endpoint]}],
+            model=model,
+        )
+
+        assert resolved_model == model
+        assert isinstance(client, CodexAuxiliaryClient) is expect_codex
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            None,
+            [{"id": "other-model", "supported_endpoints": ["/responses"]}],
+            [{"id": "gpt-5.5", "supported_endpoints": ["/v1/messages"]}],
+            [
+                {
+                    "id": "gpt-5.5",
+                    "supported_endpoints": ["/chat/completions", "/responses"],
+                }
+            ],
+        ],
+    )
+    def test_auxiliary_fails_closed_without_exact_executable_catalog_authority(
+        self,
+        monkeypatch,
+        entries,
+    ):
+        assert self._resolve(monkeypatch, entries) == (None, None)
+
+    def test_raw_copilot_client_carries_catalog_mode_for_agent_fallback(self, monkeypatch):
+        client, model = self._resolve(
+            monkeypatch,
+            [{"id": "gpt-5.5", "supported_endpoints": ["/responses"]}],
+            raw_codex=True,
+        )
+
+        assert model == "gpt-5.5"
+        assert getattr(client, "_hermes_copilot_api_mode", None) == "codex_responses"
+
+    def test_blank_copilot_credentials_never_fetch_anonymous_catalog(self, monkeypatch):
+        import agent.auxiliary_client as ac
+        from hermes_cli import auth, models
+
+        monkeypatch.setattr(
+            auth,
+            "resolve_api_key_provider_credentials",
+            lambda _provider: {
+                "api_key": "   ",
+                "base_url": "https://api.githubcopilot.com",
+            },
+        )
+        monkeypatch.setattr(
+            models,
+            "fetch_authenticated_github_model_catalog_entries",
+            lambda **_kwargs: pytest.fail("blank credentials must not fetch a catalog"),
+        )
+        monkeypatch.setattr(
+            ac,
+            "_create_openai_client",
+            lambda **_kwargs: pytest.fail("blank credentials must not build a client"),
+        )
+
+        assert resolve_provider_client("copilot", model="gpt-5.5") == (None, None)
+
+
 class TestMoaAggregatorStreamingBypass:
     def test_moa_aggregator_stream_bypasses_relay_for_codex_auxiliary_client(self, monkeypatch):
         """The MoA facade owns the streaming contract. For Codex Responses-shim

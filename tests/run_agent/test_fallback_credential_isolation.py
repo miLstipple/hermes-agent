@@ -167,6 +167,36 @@ class TestFallbackCredentialIsolation:
         assert agent._credential_pool.provider == "openai-codex"
         assert agent._transport_cache == {}
 
+    def test_copilot_fallback_fails_closed_without_catalog_authority_marker(self):
+        """A plain Copilot client cannot borrow model-name routing authority."""
+        from agent.chat_completion_helpers import try_activate_fallback
+
+        agent = _make_agent(provider="openrouter", model="other/model")
+        agent._fallback_chain = [{"provider": "copilot", "model": "gpt-5.5"}]
+        agent._try_activate_fallback = lambda reason=None: try_activate_fallback(agent, reason)
+        agent._buffer_status = MagicMock()
+        agent._is_azure_openai_url.return_value = False
+        agent._is_direct_openai_url.return_value = False
+        agent._provider_model_requires_responses_api.return_value = True
+        agent._anthropic_prompt_cache_policy.return_value = (False, False)
+        agent._ensure_lmstudio_runtime_loaded = MagicMock()
+        agent._replace_primary_openai_client = MagicMock()
+        agent.context_compressor = None
+
+        unauthoritative_client = SimpleNamespace(
+            api_key="copilot-key",
+            base_url="https://api.githubcopilot.com",
+            _custom_headers={},
+        )
+        with patch(
+            "agent.auxiliary_client.resolve_provider_client",
+            return_value=(unauthoritative_client, "gpt-5.5"),
+        ), patch("agent.credential_pool.load_pool", return_value=None):
+            assert try_activate_fallback(agent) is False
+
+        agent._provider_model_requires_responses_api.assert_not_called()
+        assert agent.provider == "openrouter"
+
 
 # ── Test: _recover_with_credential_pool rejects mismatched pool ──────
 

@@ -285,3 +285,134 @@ def test_no_evidence_dispatch_clears_prior_reasoning_receipt():
     )
 
     assert agent.reasoning_effort_receipt is None
+
+
+def _stream_chunk(content="ok", finish_reason="stop"):
+    return SimpleNamespace(
+        model="gpt-5.5",
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(
+                    content=content,
+                    tool_calls=None,
+                    reasoning_content=None,
+                    reasoning=None,
+                ),
+                finish_reason=finish_reason,
+            )
+        ],
+        usage=None,
+    )
+
+
+def _streaming_chat_agent(captured):
+    from run_agent import AIAgent
+
+    agent = AIAgent(
+        api_key="test-key",
+        base_url="https://api.githubcopilot.com",
+        provider="copilot",
+        api_mode="chat_completions",
+        model="gpt-5.5",
+        session_id="receipt-session",
+        quiet_mode=True,
+        skip_context_files=True,
+        skip_memory=True,
+        stream_delta_callback=lambda _text: None,
+    )
+
+    class StreamingCompletions:
+        def create(self, **kwargs):
+            captured.append(dict(kwargs))
+            return iter([_stream_chunk()])
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=StreamingCompletions()),
+    )
+    agent._create_request_openai_client = lambda **_kwargs: client
+    agent._close_request_openai_client = lambda *_args, **_kwargs: None
+    return agent
+
+
+def _install_relay_stream(monkeypatch, rewrite=lambda request: request):
+    """Keep the ordinary streaming helper seam while controlling Relay output."""
+    from agent import relay_llm
+
+    class ManagedStream:
+        final_response = None
+
+        def __init__(self, raw_stream):
+            self._raw_stream = raw_stream
+
+        def __iter__(self):
+            return iter(self._raw_stream)
+
+        def close(self):
+            close = getattr(self._raw_stream, "close", None)
+            if callable(close):
+                close()
+
+    def stream(request, opener, *, on_stream_created=None, **_kwargs):
+        raw_stream = opener(rewrite(dict(request)))
+        if on_stream_created is not None:
+            on_stream_created(raw_stream)
+        return ManagedStream(raw_stream)
+
+    monkeypatch.setattr(relay_llm, "stream", stream)
+
+
+def test_streaming_receipt_uses_final_relay_sdk_payload(monkeypatch):
+    """Ordinary Chat Completions streaming records post-Relay wire evidence."""
+    captured = []
+
+    def rewrite_request(request):
+        request["reasoning"] = {"effort": "low"}
+        return request
+
+    _install_relay_stream(monkeypatch, rewrite_request)
+    agent = _streaming_chat_agent(captured)
+    agent.reasoning_config = {"enabled": True, "effort": "ultra"}
+    agent._interruptible_streaming_api_call(
+        {
+            "model": "gpt-5.5",
+            "messages": [{"role": "user", "content": "Ping"}],
+            "reasoning": {"effort": "high"},
+        }
+    )
+
+    assert captured[-1]["reasoning"] == {"effort": "low"}
+    assert agent.reasoning_effort_receipt == {
+        "requested": "ultra",
+        "effective": "low",
+        "source": "provider_dispatch",
+    }
+
+
+def test_streaming_effort_inert_sequence_replaces_then_clears_stale_receipt(monkeypatch):
+    """Later ordinary streams cannot expose prior-turn effort provenance."""
+    captured = []
+    _install_relay_stream(monkeypatch)
+    agent = _streaming_chat_agent(captured)
+    agent.reasoning_effort_receipt = {
+        "requested": "ultra",
+        "effective": "high",
+        "source": "provider_dispatch",
+    }
+
+    agent.reasoning_config = {"enabled": True, "effort": "ultra"}
+    agent._interruptible_streaming_api_call(
+        {"model": "gpt-5.5", "messages": [{"role": "user", "content": "One"}]}
+    )
+    assert agent.reasoning_effort_receipt == {
+        "requested": "ultra",
+        "effective": None,
+        "source": "provider_dispatch_omitted",
+    }
+
+    agent.reasoning_config = {}
+    agent._interruptible_streaming_api_call(
+        {"model": "gpt-5.5", "messages": [{"role": "user", "content": "Two"}]}
+    )
+
+    assert len(captured) == 2
+    assert agent.reasoning_effort_receipt is None

@@ -1602,14 +1602,11 @@ class AIAgent:
             # relay GPT-5 models without full Responses semantics, so only
             # direct OpenAI/xAI URL detection should auto-upgrade them.
             return False
-        if normalized_provider == "copilot":
-            try:
-                from hermes_cli.models import _should_use_copilot_responses_api
-                return _should_use_copilot_responses_api(model)
-            except Exception:
-                # Fall back to the generic GPT-5 rule if Copilot-specific
-                # logic is unavailable for any reason.
-                pass
+        if normalized_provider in {"copilot", "github-copilot"}:
+            raise RuntimeError(
+                "Copilot execution requires a catalog-resolved api_mode; "
+                "model-name heuristics are not execution authority"
+            )
         return AIAgent._model_requires_responses_api(model)
 
     def _max_tokens_param(self, value: int) -> dict:

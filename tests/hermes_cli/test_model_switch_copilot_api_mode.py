@@ -26,6 +26,7 @@ def _run_copilot_switch(
     current_model: str = "gpt-5.4",
     explicit_provider: str = "",
     runtime_api_mode: str = "codex_responses",
+    runtime_error: Exception | None = None,
 ):
     """Run switch_model with Copilot mocks and return the result."""
     with (
@@ -38,6 +39,7 @@ def _run_copilot_switch(
                 "base_url": "https://api.githubcopilot.com",
                 "api_mode": runtime_api_mode,
             },
+            side_effect=runtime_error,
         ),
         patch(
             "hermes_cli.models.validate_requested_model",
@@ -55,17 +57,34 @@ def _run_copilot_switch(
         )
 
 
-def test_same_provider_copilot_switch_recomputes_api_mode():
-    """GPT-5 → Claude on copilot: api_mode must flip to chat_completions."""
-    result = _run_copilot_switch(
-        raw_input="claude-opus-4.6",
-        current_provider="copilot",
-        current_model="gpt-5.4",
-    )
+def test_same_provider_copilot_switch_preserves_strict_resolver_mode():
+    """The strict target-model resolver cannot be overwritten by heuristics."""
+    with patch(
+        "hermes_cli.models.copilot_model_api_mode",
+        side_effect=AssertionError("heuristic authority must not run"),
+    ):
+        result = _run_copilot_switch(
+            raw_input="claude-opus-4.6",
+            current_provider="copilot",
+            current_model="gpt-5.4",
+            runtime_api_mode="chat_completions",
+        )
 
     assert result.success, f"switch_model failed: {result.error_message}"
     assert result.new_model == "claude-opus-4.6"
     assert result.target_provider == "copilot"
     assert result.api_mode == "chat_completions"
+
+
+def test_same_provider_copilot_switch_fails_closed_when_strict_resolution_fails():
+    result = _run_copilot_switch(
+        raw_input="gpt-5.5",
+        current_provider="copilot",
+        current_model="gpt-5.4",
+        runtime_error=RuntimeError("authenticated Copilot catalog unavailable"),
+    )
+
+    assert result.success is False
+    assert "authenticated Copilot catalog unavailable" in result.error_message
 
 

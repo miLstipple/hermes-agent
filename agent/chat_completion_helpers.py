@@ -559,6 +559,12 @@ def _record_reasoning_dispatch_receipt(agent, api_kwargs: dict) -> None:
     }
 
 
+def _finalize_reasoning_dispatch(agent, final_api_kwargs: dict, result):
+    """Publish exact final-boundary effort evidence after SDK admission."""
+    _record_reasoning_dispatch_receipt(agent, final_api_kwargs)
+    return result
+
+
 class _CodexFinalRequestCaptureClient:
     """Delegate an SDK client while carrying request-receipt capture state."""
 
@@ -587,11 +593,11 @@ def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
     this helper only issues the request.
     """
     def _admitted(result, dispatched_kwargs: dict | None = None):
-        _record_reasoning_dispatch_receipt(
+        return _finalize_reasoning_dispatch(
             agent,
             api_kwargs if dispatched_kwargs is None else dispatched_kwargs,
+            result,
         )
-        return result
 
     if agent.api_mode == "codex_responses":
         request_client = make_client("codex_stream_request")
@@ -2181,6 +2187,21 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
             # host the same way determine_api_mode() and _detect_api_mode_for_url()
             # do on the primary path. (#32243, #49247)
             fb_api_mode = "anthropic_messages"
+        elif fb_provider in {"copilot", "github-copilot"}:
+            fb_api_mode = getattr(
+                fb_client,
+                "_hermes_copilot_api_mode",
+                None,
+            )
+            if fb_api_mode not in {"chat_completions", "codex_responses"}:
+                logger.warning(
+                    "Fallback to %s/%s refused: client construction did not "
+                    "provide exact authenticated Copilot catalog authority",
+                    fb_provider,
+                    fb_model,
+                )
+                unavailable.add(fb_key)
+                return agent._try_activate_fallback(reason)
         elif _fb_is_azure:
             # Azure OpenAI serves gpt-5.x on /chat/completions — does NOT
             # support the Responses API. Stay on chat_completions.
@@ -3399,7 +3420,11 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
             attempt_request_client["value"] = request_client
             last_chunk_time["t"] = time.time()
             agent._touch_activity("waiting for provider response (streaming)")
-            return request_client.chat.completions.create(**stream_kwargs)
+            return _finalize_reasoning_dispatch(
+                agent,
+                stream_kwargs,
+                request_client.chat.completions.create(**stream_kwargs),
+            )
 
         def _stream_created(raw_stream: Any) -> None:
             response = getattr(raw_stream, "response", None)
