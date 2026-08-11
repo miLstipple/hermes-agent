@@ -81,6 +81,15 @@ class TestResolveProviderClientMainAlias:
                 "api_key": "ghu_test_token",
                 "base_url": "https://api.githubcopilot.com",
             }),
+            patch(
+                "hermes_cli.models.fetch_authenticated_github_model_catalog_entries",
+                return_value=[
+                    {
+                        "id": "gpt-5.4",
+                        "supported_endpoints": ["/chat/completions"],
+                    }
+                ],
+            ),
             patch("agent.auxiliary_client.OpenAI") as mock_openai,
         ):
             mock_openai.return_value = MagicMock()

@@ -6574,11 +6574,14 @@ def resolve_provider_client(
                 )
                 return None, None
 
-        # Provider-facing display normalization is intentionally downstream of
-        # Copilot's exact authenticated catalog decision. Namespace stripping or
-        # static aliases must never let one requested ID borrow another ID's
-        # authority.
-        final_model = _normalize_resolved_model(requested_model, provider)
+        # Copilot's exact authenticated catalog decision authorizes this exact
+        # wire ID.  Do not normalize it afterward: static aliases and namespace
+        # stripping can map an authorized ID to a different, unadvertised model.
+        final_model = (
+            requested_model
+            if provider == "copilot"
+            else _normalize_resolved_model(requested_model, provider)
+        )
 
         if provider == "gemini":
             from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url

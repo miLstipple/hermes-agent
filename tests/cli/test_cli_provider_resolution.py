@@ -418,6 +418,52 @@ def test_copilot_runtime_setup_preserves_single_strict_catalog_result(monkeypatc
     assert shell.api_mode == "chat_completions"
 
 
+def test_copilot_credential_fallback_resolves_exact_target_model(monkeypatch):
+    """Auth fallback cannot borrow catalog authority from the configured default."""
+    cli = _import_cli()
+    from hermes_cli import runtime_provider
+
+    calls = []
+
+    def _resolve(**kwargs):
+        calls.append(kwargs)
+        if kwargs["requested"] == "openrouter":
+            raise AuthError("primary auth failed", provider="openrouter")
+        if kwargs.get("target_model") != "openai/gpt-5":
+            raise RuntimeError("fallback target model was not propagated")
+        return {
+            "provider": "copilot",
+            "api_mode": "codex_responses",
+            "base_url": "https://api.githubcopilot.com",
+            "api_key": "copilot-test-token",
+            "source": "test",
+        }
+
+    monkeypatch.setattr(runtime_provider, "resolve_runtime_provider", _resolve)
+    monkeypatch.setattr(
+        runtime_provider,
+        "format_runtime_provider_error",
+        lambda exc: str(exc),
+    )
+
+    shell = cli.HermesCLI(
+        model="primary-model",
+        provider="openrouter",
+        compact=True,
+        max_turns=1,
+    )
+    shell._fallback_model = [
+        {"provider": "copilot", "model": "gpt-5.5"},
+        {"provider": "copilot", "model": "openai/gpt-5"},
+    ]
+
+    assert shell._ensure_runtime_credentials() is True
+    assert calls[1]["target_model"] == "gpt-5.5"
+    assert calls[2]["target_model"] == "openai/gpt-5"
+    assert shell.model == "openai/gpt-5"
+    assert shell.api_mode == "codex_responses"
+
+
 
 
 

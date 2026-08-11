@@ -231,6 +231,29 @@ class TestFallbackChainAdvancement:
         assert agent.api_mode == "chat_completions"
         assert agent.client is not None
 
+    def test_copilot_fallback_activates_exact_catalog_resolved_model(self):
+        """Fallback dispatch cannot normalize after exact catalog resolution."""
+        exact_model = "openai/gpt-5"
+        fbs = [{"provider": "copilot", "model": exact_model}]
+        agent = _make_agent(fallback_model=fbs)
+        client = _mock_client(base_url="https://api.githubcopilot.com")
+        client._hermes_copilot_api_mode = "codex_responses"
+
+        with (
+            patch(
+                "agent.chat_completion_helpers._fallback_entry_unavailable_without_network",
+                return_value=None,
+            ),
+            patch(
+                "agent.auxiliary_client.resolve_provider_client",
+                return_value=(client, exact_model),
+            ),
+        ):
+            assert agent._try_activate_fallback() is True
+
+        assert agent.model == exact_model
+        assert agent.api_mode == "codex_responses"
+
 
 # ── Pool-rotation vs fallback gating (#11314) ────────────────────────────
 

@@ -2151,15 +2151,21 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
                 fb_provider)
             unavailable.add(fb_key)
             return agent._try_activate_fallback(reason)  # try next in chain
-        try:
-            from hermes_cli.model_normalize import normalize_model_for_provider
-
-            fb_model = normalize_model_for_provider(fb_model, fb_provider)
-        except Exception as _norm_err:
+        if isinstance(_resolved_fb_model, str) and _resolved_fb_model.strip():
+            # Client resolution owns the provider-facing identity.  In
+            # particular, Copilot resolved its API mode from an authenticated
+            # exact catalog row, so normalization here would transfer that
+            # authority to a different model ID.
+            fb_model = _resolved_fb_model.strip()
+        elif fb_provider in {"copilot", "github-copilot"}:
             logger.warning(
-                "Could not normalize fallback model %r for provider %r: %s",
-                fb_model, fb_provider, _norm_err,
+                "Fallback to %s/%s refused: client construction did not "
+                "return the exact authenticated Copilot catalog model",
+                fb_provider,
+                fb_model,
             )
+            unavailable.add(fb_key)
+            return agent._try_activate_fallback(reason)
 
         # Determine api_mode from provider / base URL / model
         fb_api_mode = "chat_completions"

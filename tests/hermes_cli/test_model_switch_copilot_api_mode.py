@@ -27,6 +27,7 @@ def _run_copilot_switch(
     explicit_provider: str = "",
     runtime_api_mode: str = "codex_responses",
     runtime_error: Exception | None = None,
+    validation_error: Exception | None = None,
 ):
     """Run switch_model with Copilot mocks and return the result."""
     with (
@@ -44,6 +45,7 @@ def _run_copilot_switch(
         patch(
             "hermes_cli.models.validate_requested_model",
             return_value=_MOCK_VALIDATION,
+            side_effect=validation_error,
         ),
         patch("hermes_cli.model_switch.get_model_info", return_value=None),
         patch("hermes_cli.model_switch.get_model_capabilities", return_value=None),
@@ -86,5 +88,20 @@ def test_same_provider_copilot_switch_fails_closed_when_strict_resolution_fails(
 
     assert result.success is False
     assert "authenticated Copilot catalog unavailable" in result.error_message
+
+
+def test_copilot_switch_preserves_exact_alias_like_id_without_second_lookup():
+    """Strict catalog authority survives even when later validation is offline."""
+    result = _run_copilot_switch(
+        raw_input="openai/gpt-5",
+        current_provider="copilot",
+        current_model="gpt-5.4",
+        runtime_api_mode="codex_responses",
+        validation_error=RuntimeError("second catalog lookup unavailable"),
+    )
+
+    assert result.success, f"switch_model failed: {result.error_message}"
+    assert result.new_model == "openai/gpt-5"
+    assert result.api_mode == "codex_responses"
 
 

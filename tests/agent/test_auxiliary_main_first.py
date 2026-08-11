@@ -341,7 +341,16 @@ class TestResolveVisionMainFirst:
 
         assert model == "tencent/hy3:free"
 
-    def test_copilot_vision_sets_vision_header(self, monkeypatch):
+    @patch(
+        "hermes_cli.models.fetch_authenticated_github_model_catalog_entries",
+        return_value=[
+            {
+                "id": "configured-copilot-model",
+                "supported_endpoints": ["/chat/completions"],
+            }
+        ],
+    )
+    def test_copilot_vision_sets_vision_header(self, _catalog, monkeypatch):
         """Copilot vision requests include the header required for vision routing."""
         monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "ghu_test-token")
 
@@ -385,7 +394,16 @@ class TestResolveVisionMainFirst:
         assert captured == {"is_agent_turn": True, "is_vision": True}
         assert mock_openai.call_args.kwargs["default_headers"]["Copilot-Vision-Request"] == "true"
 
-    def test_text_copilot_does_not_set_vision_header(self, monkeypatch):
+    @patch(
+        "hermes_cli.models.fetch_authenticated_github_model_catalog_entries",
+        return_value=[
+            {
+                "id": "gpt-5-mini",
+                "supported_endpoints": ["/chat/completions"],
+            }
+        ],
+    )
+    def test_text_copilot_does_not_set_vision_header(self, _catalog, monkeypatch):
         """Text Copilot requests keep the vision-only header off."""
         monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "ghu_test-token")
 

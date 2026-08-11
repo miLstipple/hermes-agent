@@ -11,6 +11,9 @@ def _make_copilot_agent():
             base_url="https://api.githubcopilot.com",
             provider="copilot",
             model="gpt-5.4",
+            # This fixture represents the exact authenticated catalog row for
+            # gpt-5.4, which advertises /responses.
+            api_mode="codex_responses",
             quiet_mode=True,
             skip_context_files=True,
             skip_memory=True,

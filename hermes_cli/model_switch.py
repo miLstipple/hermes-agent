@@ -1789,8 +1789,31 @@ def switch_model(
                     ),
                 )
 
+    # A successful Copilot runtime resolution is an authenticated exact-model
+    # catalog decision.  The target passed to that resolver is therefore the
+    # exact authorized wire ID; no later normalization or catalog lookup may
+    # replace or second-guess it.
+    copilot_catalog_authorized = target_provider in {"copilot", "github-copilot"}
+    if copilot_catalog_authorized and api_mode not in {
+        "chat_completions",
+        "codex_responses",
+    }:
+        return ModelSwitchResult(
+            success=False,
+            new_model=new_model,
+            target_provider=target_provider,
+            provider_label=provider_label,
+            is_global=is_global,
+            error_message=(
+                "Could not switch Copilot model without exact authenticated "
+                "catalog API-mode authority."
+            ),
+        )
+
     # --- Direct alias override: use exact base_url from the alias if set ---
-    if resolved_alias:
+    # Copilot's strict resolver already authorized the resolved catalog target;
+    # a local direct-alias route must not replace that endpoint or API mode.
+    if resolved_alias and not copilot_catalog_authorized:
         _ensure_direct_aliases()
         _da = DIRECT_ALIASES.get(resolved_alias)
         if _da is not None and _da.base_url:
@@ -1808,34 +1831,44 @@ def switch_model(
     #      kept the prior openrouter/chat_completions mode). A host that mandates
     #      one wire protocol must override the stale value — otherwise the request
     #      goes out on chat_completions and OpenAI 400s on tools+reasoning_effort.
-    _mandated_mode = host_mandated_api_mode(base_url)
-    if _mandated_mode is not None:
-        api_mode = _mandated_mode
-    elif not api_mode:
-        api_mode = determine_api_mode(target_provider, base_url)
+    if not copilot_catalog_authorized:
+        _mandated_mode = host_mandated_api_mode(base_url)
+        if _mandated_mode is not None:
+            api_mode = _mandated_mode
+        elif not api_mode:
+            api_mode = determine_api_mode(target_provider, base_url)
 
     # --- Normalize model name for target provider ---
-    new_model = _resolve_named_custom_model_id(
-        new_model, target_provider, custom_providers
-    )
-    new_model = normalize_model_for_provider(new_model, target_provider)
+    if not copilot_catalog_authorized:
+        new_model = _resolve_named_custom_model_id(
+            new_model, target_provider, custom_providers
+        )
+        new_model = normalize_model_for_provider(new_model, target_provider)
 
     # --- Validate ---
-    try:
-        validation = validate_requested_model(
-            new_model,
-            target_provider,
-            api_key=api_key,
-            base_url=base_url,
-            api_mode=api_mode or None,
-        )
-    except Exception as e:
+    if copilot_catalog_authorized:
         validation = {
-            "accepted": False,
-            "persist": False,
-            "recognized": False,
-            "message": f"Could not validate `{new_model}`: {e}",
+            "accepted": True,
+            "persist": True,
+            "recognized": True,
+            "message": None,
         }
+    else:
+        try:
+            validation = validate_requested_model(
+                new_model,
+                target_provider,
+                api_key=api_key,
+                base_url=base_url,
+                api_mode=api_mode or None,
+            )
+        except Exception as e:
+            validation = {
+                "accepted": False,
+                "persist": False,
+                "recognized": False,
+                "message": f"Could not validate `{new_model}`: {e}",
+            }
 
     # Override rejection if model is in the user's saved provider config.
     # API /v1/models may not list cloud/aliased models even though the server supports them.

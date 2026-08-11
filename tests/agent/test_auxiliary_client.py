@@ -4301,13 +4301,36 @@ class TestCopilotAuxiliaryCatalogAuthority:
     ):
         assert self._resolve(monkeypatch, entries) == (None, None)
 
-    def test_auxiliary_rejects_prefixed_alias_before_catalog_authority(self, monkeypatch):
-        """Static namespace stripping cannot promote an unadvertised model ID."""
+    @pytest.mark.parametrize(
+        ("requested_model", "catalog_model"),
+        [
+            ("openai/gpt-5.5", "gpt-5.5"),
+            ("gpt-5.5", "openai/gpt-5.5"),
+        ],
+    )
+    def test_auxiliary_rejects_namespace_mismatch_before_catalog_authority(
+        self,
+        monkeypatch,
+        requested_model,
+        catalog_model,
+    ):
+        """Namespace inference cannot promote an unadvertised model ID."""
         assert self._resolve(
             monkeypatch,
-            [{"id": "gpt-5.5", "supported_endpoints": ["/responses"]}],
-            model="openai/gpt-5.5",
+            [{"id": catalog_model, "supported_endpoints": ["/responses"]}],
+            model=requested_model,
         ) == (None, None)
+
+    def test_auxiliary_preserves_exact_alias_like_catalog_model(self, monkeypatch):
+        """An exact catalog ID must not be rewritten by static alias tables."""
+        client, resolved_model = self._resolve(
+            monkeypatch,
+            [{"id": "openai/gpt-5", "supported_endpoints": ["/responses"]}],
+            model="openai/gpt-5",
+        )
+
+        assert isinstance(client, CodexAuxiliaryClient)
+        assert resolved_model == "openai/gpt-5"
 
     def test_raw_copilot_client_carries_catalog_mode_for_agent_fallback(self, monkeypatch):
         client, model = self._resolve(
