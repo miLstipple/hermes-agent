@@ -4301,6 +4301,14 @@ class TestCopilotAuxiliaryCatalogAuthority:
     ):
         assert self._resolve(monkeypatch, entries) == (None, None)
 
+    def test_auxiliary_rejects_prefixed_alias_before_catalog_authority(self, monkeypatch):
+        """Static namespace stripping cannot promote an unadvertised model ID."""
+        assert self._resolve(
+            monkeypatch,
+            [{"id": "gpt-5.5", "supported_endpoints": ["/responses"]}],
+            model="openai/gpt-5.5",
+        ) == (None, None)
+
     def test_raw_copilot_client_carries_catalog_mode_for_agent_fallback(self, monkeypatch):
         client, model = self._resolve(
             monkeypatch,

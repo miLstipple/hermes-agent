@@ -6548,10 +6548,10 @@ def resolve_provider_client(
             base_url = _to_openai_base_url(explicit_base_url.strip().rstrip("/"))
 
         default_model = _get_aux_model_for_provider(provider)
-        final_model = _normalize_resolved_model(model or default_model, provider)
+        requested_model = model or default_model
         copilot_api_mode = None
         if provider == "copilot":
-            if not final_model:
+            if not requested_model:
                 logger.warning(
                     "resolve_provider_client: Copilot requires an exact model "
                     "for authenticated catalog resolution"
@@ -6561,18 +6561,24 @@ def resolve_provider_client(
                 from hermes_cli.runtime_provider import _copilot_runtime_api_mode
 
                 copilot_api_mode = _copilot_runtime_api_mode(
-                    {"provider": "copilot", "default": final_model},
+                    {"provider": "copilot", "default": requested_model},
                     api_key,
-                    target_model=final_model,
+                    target_model=requested_model,
                 )
             except Exception as exc:
                 logger.warning(
                     "resolve_provider_client: refusing Copilot model %r without "
                     "exact authenticated catalog authority: %s",
-                    final_model,
+                    requested_model,
                     exc,
                 )
                 return None, None
+
+        # Provider-facing display normalization is intentionally downstream of
+        # Copilot's exact authenticated catalog decision. Namespace stripping or
+        # static aliases must never let one requested ID borrow another ID's
+        # authority.
+        final_model = _normalize_resolved_model(requested_model, provider)
 
         if provider == "gemini":
             from agent.gemini_native_adapter import GeminiNativeClient, is_native_gemini_base_url

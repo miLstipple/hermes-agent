@@ -197,6 +197,49 @@ class TestFallbackCredentialIsolation:
         agent._provider_model_requires_responses_api.assert_not_called()
         assert agent.provider == "openrouter"
 
+    def test_copilot_fallback_rejects_alias_before_catalog_authority(self):
+        """The ordinary fallback seam cannot consume authority for another ID."""
+        from agent.chat_completion_helpers import try_activate_fallback
+
+        agent = _make_agent(provider="openrouter", model="other/model")
+        agent._fallback_chain = [
+            {"provider": "copilot", "model": "openai/gpt-5.5"},
+        ]
+        agent._try_activate_fallback = lambda reason=None: try_activate_fallback(agent, reason)
+        agent._buffer_status = MagicMock()
+        agent._is_azure_openai_url.return_value = False
+        agent._is_direct_openai_url.return_value = False
+        agent._provider_model_requires_responses_api.return_value = True
+        agent._anthropic_prompt_cache_policy.return_value = (False, False)
+        agent._ensure_lmstudio_runtime_loaded = MagicMock()
+        agent._replace_primary_openai_client = MagicMock()
+        agent.context_compressor = None
+
+        raw_client = SimpleNamespace(
+            api_key="copilot-key",
+            base_url="https://api.githubcopilot.com",
+        )
+        with patch(
+            "hermes_cli.auth.resolve_api_key_provider_credentials",
+            return_value={
+                "api_key": "copilot-key",
+                "base_url": "https://api.githubcopilot.com",
+            },
+        ), patch(
+            "hermes_cli.models.fetch_authenticated_github_model_catalog_entries",
+            return_value=[
+                {"id": "gpt-5.5", "supported_endpoints": ["/responses"]},
+            ],
+        ), patch(
+            "agent.auxiliary_client._create_openai_client",
+            return_value=raw_client,
+        ), patch("agent.credential_pool.load_pool", return_value=None):
+            assert try_activate_fallback(agent) is False
+
+        agent._provider_model_requires_responses_api.assert_not_called()
+        assert agent.provider == "openrouter"
+        assert agent.model == "other/model"
+
 
 # ── Test: _recover_with_credential_pool rejects mismatched pool ──────
 

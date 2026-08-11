@@ -343,6 +343,81 @@ def test_codex_provider_uses_config_model(monkeypatch):
     assert shell.model != "should-be-ignored"
 
 
+def test_copilot_runtime_setup_preserves_single_strict_catalog_result(monkeypatch):
+    """Ordinary setup must not overwrite strict mode with a later heuristic."""
+    cli = _import_cli()
+    from hermes_cli import runtime_provider
+    from hermes_cli import models
+
+    monkeypatch.setattr(
+        runtime_provider,
+        "_get_model_config",
+        lambda: {"provider": "copilot", "default": "gpt-5.5"},
+    )
+    monkeypatch.setattr(runtime_provider, "load_pool", lambda _provider: None)
+    monkeypatch.setattr(
+        runtime_provider,
+        "resolve_api_key_provider_credentials",
+        lambda _provider: {
+            "api_key": "copilot-test-token",
+            "base_url": "https://api.githubcopilot.com",
+            "source": "test",
+        },
+    )
+
+    catalog_calls = []
+
+    def _catalog(**_kwargs):
+        catalog_calls.append(True)
+        if len(catalog_calls) == 1:
+            return [
+                {
+                    "id": "gpt-5.5",
+                    "supported_endpoints": ["/chat/completions"],
+                },
+            ]
+        return []
+
+    monkeypatch.setattr(models, "fetch_authenticated_github_model_catalog_entries", _catalog)
+
+    normalization_calls = []
+
+    def _normalize(model, **_kwargs):
+        normalization_calls.append(model)
+        return model
+
+    monkeypatch.setattr(models, "normalize_copilot_model_id", _normalize)
+
+    resolver_calls = []
+    strict_resolver = runtime_provider.resolve_runtime_provider
+
+    def _resolve(**kwargs):
+        resolver_calls.append(kwargs)
+        return strict_resolver(**kwargs)
+
+    monkeypatch.setattr(runtime_provider, "resolve_runtime_provider", _resolve)
+
+    shell = cli.HermesCLI(
+        model="gpt-5.5",
+        provider="copilot",
+        compact=True,
+        max_turns=1,
+    )
+
+    assert shell._ensure_runtime_credentials() is True
+    assert resolver_calls == [
+        {
+            "requested": "copilot",
+            "explicit_api_key": None,
+            "explicit_base_url": None,
+            "target_model": "gpt-5.5",
+        },
+    ]
+    assert len(catalog_calls) == 1
+    assert normalization_calls == []
+    assert shell.api_mode == "chat_completions"
+
+
 
 
 
