@@ -3,6 +3,7 @@ import sys
 import types
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -121,6 +122,18 @@ def _import_cli():
     except ModuleNotFoundError:
         _install_prompt_toolkit_stubs()
     return importlib.import_module("cli")
+
+
+def _patch_minimal_agent_construction(monkeypatch, cli):
+    """Keep CLI construction real while isolating unrelated startup services."""
+    run_agent = importlib.import_module("run_agent")
+    monkeypatch.setattr(cli, "_prepare_deferred_agent_startup", lambda: None)
+    monkeypatch.setattr(
+        "hermes_cli.mcp_startup.ensure_mcp_discovery_before_agent_build",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(run_agent, "get_tool_definitions", lambda **_kwargs: [])
+    monkeypatch.setattr(run_agent, "OpenAI", lambda **_kwargs: MagicMock())
 
 
 def test_hermes_cli_init_does_not_eagerly_resolve_runtime_provider(monkeypatch):
@@ -418,18 +431,68 @@ def test_copilot_runtime_setup_preserves_single_strict_catalog_result(monkeypatc
     assert shell.api_mode == "chat_completions"
 
 
-def test_copilot_credential_fallback_resolves_exact_target_model(monkeypatch):
-    """Auth fallback cannot borrow catalog authority from the configured default."""
+def test_primary_copilot_runtime_constructs_and_dispatches_exact_catalog_model(monkeypatch):
+    """Primary CLI construction must preserve one exact catalog authority."""
     cli = _import_cli()
     from hermes_cli import runtime_provider
 
+    authorized_catalog_id = "openai/gpt-5"
+    calls = []
+
+    def _resolve(**kwargs):
+        calls.append(kwargs)
+        assert kwargs["target_model"] == authorized_catalog_id
+        return {
+            "provider": "copilot",
+            "api_mode": "codex_responses",
+            "base_url": "https://api.githubcopilot.com",
+            "api_key": "copilot-test-token",
+            "source": "authenticated-catalog-test",
+        }
+
+    monkeypatch.setattr(runtime_provider, "resolve_runtime_provider", _resolve)
+    _patch_minimal_agent_construction(monkeypatch, cli)
+
+    shell = cli.HermesCLI(
+        model=authorized_catalog_id,
+        provider="copilot",
+        compact=True,
+        max_turns=1,
+    )
+    shell.ignore_rules = True
+
+    assert shell._init_agent() is True
+    dispatch = shell.agent._build_api_kwargs(
+        [{"role": "user", "content": "keep exact authority"}]
+    )
+
+    assert calls == [
+        {
+            "requested": "copilot",
+            "explicit_api_key": None,
+            "explicit_base_url": None,
+            "target_model": authorized_catalog_id,
+        }
+    ]
+    assert shell.model == authorized_catalog_id
+    assert shell.agent.model == authorized_catalog_id
+    assert dispatch["model"] == authorized_catalog_id
+    assert shell.agent.api_mode == "codex_responses"
+
+
+def test_copilot_credential_fallback_constructs_and_dispatches_exact_target_model(monkeypatch):
+    """Auth fallback cannot borrow authority from another fallback candidate."""
+    cli = _import_cli()
+    from hermes_cli import runtime_provider
+
+    authorized_catalog_id = "openai/gpt-5"
     calls = []
 
     def _resolve(**kwargs):
         calls.append(kwargs)
         if kwargs["requested"] == "openrouter":
             raise AuthError("primary auth failed", provider="openrouter")
-        if kwargs.get("target_model") != "openai/gpt-5":
+        if kwargs.get("target_model") != authorized_catalog_id:
             raise RuntimeError("fallback target model was not propagated")
         return {
             "provider": "copilot",
@@ -445,6 +508,7 @@ def test_copilot_credential_fallback_resolves_exact_target_model(monkeypatch):
         "format_runtime_provider_error",
         lambda exc: str(exc),
     )
+    _patch_minimal_agent_construction(monkeypatch, cli)
 
     shell = cli.HermesCLI(
         model="primary-model",
@@ -454,14 +518,26 @@ def test_copilot_credential_fallback_resolves_exact_target_model(monkeypatch):
     )
     shell._fallback_model = [
         {"provider": "copilot", "model": "gpt-5.5"},
-        {"provider": "copilot", "model": "openai/gpt-5"},
+        {"provider": "copilot", "model": authorized_catalog_id},
     ]
+    shell.ignore_rules = True
 
-    assert shell._ensure_runtime_credentials() is True
+    assert shell._init_agent() is True
+    dispatch = shell.agent._build_api_kwargs(
+        [{"role": "user", "content": "keep fallback authority"}]
+    )
+
+    assert [call.get("target_model") for call in calls] == [
+        "primary-model",
+        "gpt-5.5",
+        authorized_catalog_id,
+    ]
     assert calls[1]["target_model"] == "gpt-5.5"
-    assert calls[2]["target_model"] == "openai/gpt-5"
-    assert shell.model == "openai/gpt-5"
-    assert shell.api_mode == "codex_responses"
+    assert calls[2]["target_model"] == authorized_catalog_id
+    assert shell.model == authorized_catalog_id
+    assert shell.agent.model == authorized_catalog_id
+    assert dispatch["model"] == authorized_catalog_id
+    assert shell.agent.api_mode == "codex_responses"
 
 
 

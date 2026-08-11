@@ -705,7 +705,10 @@ def init_agent(
             normalize_model_for_provider,
         )
 
-        if agent.provider not in _AGGREGATOR_PROVIDERS:
+        if (
+            agent.provider not in _AGGREGATOR_PROVIDERS
+            and agent.provider not in {"copilot", "github-copilot"}
+        ):
             agent.model = normalize_model_for_provider(agent.model, agent.provider)
     except Exception:
         pass
@@ -1279,11 +1282,12 @@ def init_agent(
                         _fb_entries = [fallback_model]
                     _fb_resolved = False
                     for _fb in _fb_entries:
+                        _fb_provider = str(_fb["provider"]).strip().lower()
                         try:
                             from hermes_cli.fallback_config import resolve_entry_api_key
                             _fb_explicit_key = resolve_entry_api_key(_fb)
                             _fb_client, _fb_model = resolve_provider_client(
-                                _fb["provider"], model=_fb["model"], raw_codex=True,
+                                _fb_provider, model=_fb["model"], raw_codex=True,
                                 explicit_base_url=_fb.get("base_url"),
                                 explicit_api_key=_fb_explicit_key,
                             )
@@ -1294,8 +1298,45 @@ def init_agent(
                             )
                             continue
                         if _fb_client is not None:
-                            agent.provider = _fb["provider"]
-                            agent.model = _fb_model or _fb["model"]
+                            _fb_api_mode = None
+                            if _fb_provider in {"copilot", "github-copilot"}:
+                                if not isinstance(_fb_model, str) or not _fb_model.strip():
+                                    logger.warning(
+                                        "Init-time fallback to %s/%s refused: client "
+                                        "construction did not return the exact "
+                                        "authenticated Copilot catalog model",
+                                        _fb_provider,
+                                        _fb["model"],
+                                    )
+                                    continue
+                                _fb_api_mode = getattr(
+                                    _fb_client,
+                                    "_hermes_copilot_api_mode",
+                                    None,
+                                )
+                                if _fb_api_mode not in {
+                                    "chat_completions",
+                                    "codex_responses",
+                                }:
+                                    logger.warning(
+                                        "Init-time fallback to %s/%s refused: client "
+                                        "construction did not provide exact authenticated "
+                                        "Copilot catalog authority",
+                                        _fb_provider,
+                                        _fb_model,
+                                    )
+                                    continue
+                            agent.provider = _fb_provider
+                            agent.requested_provider = _fb_provider
+                            agent.model = (
+                                _fb_model.strip()
+                                if isinstance(_fb_model, str) and _fb_model.strip()
+                                else _fb["model"]
+                            )
+                            if _fb_api_mode is not None:
+                                agent.api_mode = _fb_api_mode
+                                if hasattr(agent, "_transport_cache"):
+                                    agent._transport_cache.clear()
                             agent._fallback_activated = True
                             client_kwargs = {
                                 "api_key": _fb_client.api_key,
@@ -2209,7 +2250,10 @@ def init_agent(
         _configured_default_model = str(_model_cfg.get("default") or "").strip()
         _configured_default_runtime_model = _configured_default_model
         _active_runtime_model = agent.model
-        if _configured_default_model:
+        if (
+            _configured_default_model
+            and agent.provider not in {"copilot", "github-copilot"}
+        ):
             try:
                 from hermes_cli.model_normalize import normalize_model_for_provider
 
